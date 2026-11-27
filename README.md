@@ -24,7 +24,7 @@ plans, identify potential risks and decide what to do next.
 - Calendar view
 - Recent project activity
 - AI Project Planner
-
+pip show fastapi uvicorn
 ## Technology Stack
 
 - Frontend: React, TypeScript, Tailwind CSS
