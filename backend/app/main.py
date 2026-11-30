@@ -6,6 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.database import engine
+from app.routers import auth
 
 
 logger = logging.getLogger(__name__)
@@ -25,9 +26,12 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
     allow_credentials=False,
-    allow_methods=["GET"],
-    allow_headers=["Content-Type"]
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type", "Authorization"]
 )
+
+
+app.include_router(auth.router)
 
 
 @app.get("/")
