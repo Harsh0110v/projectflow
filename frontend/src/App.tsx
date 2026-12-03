@@ -1,73 +1,75 @@
-import { useEffect, useState } from 'react'
+import {
+  BrowserRouter,
+  Routes,
+  Route,
+  Navigate
+} from "react-router-dom";
+
+import AuthProvider from "./context/AuthProvider";
+import ProtectedRoute from "./components/ProtectedRoute";
+import GuestRoute from "./components/GuestRoute";
+
+import LoginPage from "./pages/LoginPage";
+import RegisterPage from "./pages/RegisterPage";
+import DashboardPage from "./pages/DashboardPage";
+import ProfilePage from "./pages/ProfilePage";
 
 function App() {
-  const [backendStatus, setBackendStatus] = useState('checking')
-
-  useEffect(() => {
-    async function checkBackend() {
-      try {
-        const response = await fetch(
-          `${import.meta.env.VITE_API_URL}/health`
-        )
-
-        if (!response.ok) {
-          throw new Error('Backend request failed')
-        }
-
-        const data = await response.json()
-
-        if (data.status === 'ok') {
-          setBackendStatus('connected')
-        } else {
-          setBackendStatus('disconnected')
-        }
-      } catch {
-        setBackendStatus('disconnected')
-      }
-    }
-
-    checkBackend()
-  }, [])
-
   return (
-    <main className="flex min-h-screen items-center justify-center bg-slate-100 p-6">
-      <div className="w-full max-w-xl rounded-xl bg-white p-10 text-center shadow-md">
-        <h1 className="mb-4 text-4xl font-bold text-blue-600">
-          ProjectFlow
-        </h1>
+    <AuthProvider>
+      <BrowserRouter>
+        <Routes>
 
-        <p className="mb-6 text-lg text-slate-600">
-          AI-powered project and task management platform
-        </p>
+          <Route
+            path="/"
+            element={<Navigate to="/dashboard" replace />}
+          />
 
-        <div className="mb-3 rounded-lg bg-green-50 p-4 text-green-700">
-          Frontend setup successful
-        </div>
+          <Route
+            path="/login"
+            element={
+              <GuestRoute>
+                <LoginPage />
+              </GuestRoute>
+            }
+          />
 
-        {backendStatus === 'checking' && (
-          <div className="rounded-lg bg-yellow-50 p-4 text-yellow-700">
-            Checking backend connection...
-          </div>
-        )}
+          <Route
+            path="/register"
+            element={
+              <GuestRoute>
+                <RegisterPage />
+              </GuestRoute>
+            }
+          />
 
-        {backendStatus === 'connected' && (
-          <div className="rounded-lg bg-green-50 p-4 text-green-700">
-            Backend connected successfully
-          </div>
-        )}
+          <Route
+            path="/dashboard"
+            element={
+              <ProtectedRoute>
+                <DashboardPage />
+              </ProtectedRoute>
+            }
+          />
 
-        {backendStatus === 'disconnected' && (
-          <div className="rounded-lg bg-red-50 p-4 text-red-700">
-            Backend connection failed
-          </div>
-        )}
+          <Route
+            path="/profile"
+            element={
+              <ProtectedRoute>
+                <ProfilePage />
+              </ProtectedRoute>
+            }
+          />
 
-        <p className="mt-6 text-sm text-slate-500">
-          ProjectFlow is currently under development.
-        </p>
-      </div>
-    </main>
-  )
+          <Route
+            path="*"
+            element={<Navigate to="/dashboard" replace />}
+          />
+
+        </Routes>
+      </BrowserRouter>
+    </AuthProvider>
+  );
 }
 
-export default App
+export default App;
