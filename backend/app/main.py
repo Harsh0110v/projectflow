@@ -6,10 +6,11 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.database import engine
-from app.routers import auth
+from app.routers import auth, workspace, workspace_member
 
 
 logger = logging.getLogger(__name__)
+
 
 app = FastAPI(
     title="ProjectFlow API",
@@ -17,31 +18,47 @@ app = FastAPI(
     version="0.1.0"
 )
 
+
 origins = [
     "http://localhost:5173",
     "http://127.0.0.1:5173"
 ]
 
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
     allow_credentials=False,
-    allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type", "Authorization"]
+    allow_methods=[
+        "GET",
+        "POST",
+        "PATCH",
+        "DELETE"
+    ],
+    allow_headers=[
+        "Content-Type",
+        "Authorization"
+    ]
 )
 
 
 app.include_router(auth.router)
+app.include_router(workspace.router)
+app.include_router(workspace_member.router)
 
 
 @app.get("/")
 def home():
-    return {"message": "Welcome to ProjectFlow API"}
+    return {
+        "message": "Welcome to ProjectFlow API"
+    }
 
 
 @app.get("/health")
 def health_check():
-    return {"status": "ok"}
+    return {
+        "status": "ok"
+    }
 
 
 @app.get("/health/database")
