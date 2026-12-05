@@ -3,6 +3,7 @@ import {
   Routes,
   Route,
   Navigate,
+  useParams,
 } from "react-router-dom";
 
 import AuthProvider from "./context/AuthProvider";
@@ -15,12 +16,35 @@ import DashboardPage from "./pages/DashboardPage";
 import ProfilePage from "./pages/ProfilePage";
 import WorkspacesPage from "./pages/WorkspacesPage";
 import WorkspaceDetailsPage from "./pages/WorkspaceDetailsPage";
+import ProjectDetailsPage from "./pages/ProjectDetailsPage";
+
+
+function WorkspaceDetailsRoute() {
+  const { workspaceId } = useParams();
+
+  return (
+    <WorkspaceDetailsPage key={workspaceId} />
+  );
+}
+
+
+function ProjectDetailsRoute() {
+  const { workspaceId, projectId } = useParams();
+
+  return (
+    <ProjectDetailsPage
+      key={`${workspaceId}-${projectId}`}
+    />
+  );
+}
+
 
 function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
         <Routes>
+
           <Route
             path="/"
             element={<Navigate to="/dashboard" replace />}
@@ -66,7 +90,16 @@ function App() {
             path="/workspaces/:workspaceId"
             element={
               <ProtectedRoute>
-                <WorkspaceDetailsPage key={window.location.pathname} />
+                <WorkspaceDetailsRoute />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/workspaces/:workspaceId/projects/:projectId"
+            element={
+              <ProtectedRoute>
+                <ProjectDetailsRoute />
               </ProtectedRoute>
             }
           />
@@ -84,10 +117,12 @@ function App() {
             path="*"
             element={<Navigate to="/dashboard" replace />}
           />
+
         </Routes>
       </BrowserRouter>
     </AuthProvider>
   );
 }
+
 
 export default App;

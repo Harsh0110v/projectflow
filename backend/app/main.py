@@ -6,7 +6,13 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.database import engine
-from app.routers import auth, workspace, workspace_member
+
+from app.routers import (
+    auth,
+    workspace,
+    workspace_member,
+    project,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -15,13 +21,13 @@ logger = logging.getLogger(__name__)
 app = FastAPI(
     title="ProjectFlow API",
     description="Backend API for ProjectFlow",
-    version="0.1.0"
+    version="0.1.0",
 )
 
 
 origins = [
     "http://localhost:5173",
-    "http://127.0.0.1:5173"
+    "http://127.0.0.1:5173",
 ]
 
 
@@ -33,43 +39,45 @@ app.add_middleware(
         "GET",
         "POST",
         "PATCH",
-        "DELETE"
+        "DELETE",
     ],
     allow_headers=[
         "Content-Type",
-        "Authorization"
-    ]
+        "Authorization",
+    ],
 )
 
 
 app.include_router(auth.router)
 app.include_router(workspace.router)
 app.include_router(workspace_member.router)
+app.include_router(project.router)
 
 
 @app.get("/")
-def home():
+def root():
     return {
         "message": "Welcome to ProjectFlow API"
     }
 
 
 @app.get("/health")
-def health_check():
+def health():
     return {
         "status": "ok"
     }
 
 
 @app.get("/health/database")
-def database_health_check():
+def database_health():
+
     try:
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))
 
         return {
             "status": "ok",
-            "database": "connected"
+            "database": "connected",
         }
 
     except SQLAlchemyError:
@@ -77,5 +85,5 @@ def database_health_check():
 
         raise HTTPException(
             status_code=503,
-            detail="Database connection unavailable"
+            detail="Database connection unavailable",
         )

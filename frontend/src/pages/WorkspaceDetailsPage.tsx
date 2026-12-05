@@ -1,15 +1,21 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+
 import Navbar from "../components/Navbar";
 import WorkspaceMembers from "../components/WorkspaceMembers";
+import WorkspaceProjects from "../components/WorkspaceProjects";
+
 import { useAuth } from "../context/useAuth";
+
 import {
   getWorkspace,
   updateWorkspace,
   deleteWorkspace,
 } from "../services/workspaceService";
+
 import type { WorkspaceWithRole } from "../types/workspace";
+
 
 function WorkspaceDetailsPage() {
   const { workspaceId } = useParams();
@@ -30,6 +36,7 @@ function WorkspaceDetailsPage() {
   const [error, setError] = useState("");
   const [actionError, setActionError] = useState("");
   const [success, setSuccess] = useState("");
+
 
   useEffect(() => {
     if (!token || !Number.isSafeInteger(id) || id <= 0) {
@@ -62,11 +69,13 @@ function WorkspaceDetailsPage() {
     };
   }, [id, token]);
 
+
   const canEdit =
     workspace?.role === "owner" ||
     workspace?.role === "admin";
 
   const canDelete = workspace?.role === "owner";
+
 
   async function handleUpdate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -106,6 +115,7 @@ function WorkspaceDetailsPage() {
       setDescription(updatedWorkspace.description || "");
       setIsEditing(false);
       setSuccess("Workspace updated successfully.");
+
     } catch (err) {
       setActionError(
         err instanceof Error
@@ -117,13 +127,14 @@ function WorkspaceDetailsPage() {
     }
   }
 
+
   async function handleDelete() {
     if (!token || !workspace || !canDelete || isDeleting || isSaving) {
       return;
     }
 
     const confirmed = window.confirm(
-      `Are you sure you want to delete "${workspace.name}"? This action cannot be undone.`
+      `Are you sure you want to delete "${workspace.name}"? This will also delete its projects. This action cannot be undone.`
     );
 
     if (!confirmed) return;
@@ -135,6 +146,7 @@ function WorkspaceDetailsPage() {
     try {
       await deleteWorkspace(id, token);
       navigate("/workspaces", { replace: true });
+
     } catch (err) {
       setActionError(
         err instanceof Error
@@ -146,6 +158,7 @@ function WorkspaceDetailsPage() {
     }
   }
 
+
   function cancelEditing() {
     if (!workspace) return;
 
@@ -155,17 +168,21 @@ function WorkspaceDetailsPage() {
     setActionError("");
   }
 
+
   return (
     <div className="min-h-screen bg-slate-100">
+
       <Navbar />
 
       <main className="mx-auto max-w-7xl px-6 py-8">
+
         <Link
           to="/workspaces"
           className="font-medium text-indigo-600 hover:text-indigo-800"
         >
-          ← Back to Workspaces
+          &larr; Back to Workspaces
         </Link>
+
 
         {(!Number.isSafeInteger(id) || id <= 0) && (
           <p className="mt-6 rounded-lg bg-red-50 p-4 text-red-700">
@@ -173,11 +190,13 @@ function WorkspaceDetailsPage() {
           </p>
         )}
 
+
         {isLoading && Number.isSafeInteger(id) && id > 0 && (
           <p className="mt-6 text-slate-600">
             Loading workspace...
           </p>
         )}
+
 
         {error && (
           <p className="mt-6 rounded-lg bg-red-50 p-4 text-red-700">
@@ -185,12 +204,17 @@ function WorkspaceDetailsPage() {
           </p>
         )}
 
+
         {!isLoading && !error && workspace && (
           <>
             <section className="mt-6 rounded-xl border border-slate-200 bg-white p-6">
+
               <div className="flex flex-wrap items-start justify-between gap-4">
+
                 <div>
+
                   <div className="flex flex-wrap items-center gap-3">
+
                     <h1 className="break-words text-3xl font-bold text-slate-900">
                       {workspace.name}
                     </h1>
@@ -198,14 +222,18 @@ function WorkspaceDetailsPage() {
                     <span className="rounded-full bg-indigo-100 px-3 py-1 text-sm font-medium capitalize text-indigo-700">
                       {workspace.role}
                     </span>
+
                   </div>
 
                   <p className="mt-3 whitespace-pre-wrap break-words text-slate-600">
                     {workspace.description || "No description provided."}
                   </p>
+
                 </div>
 
+
                 <div className="flex flex-wrap gap-3">
+
                   {canEdit && !isEditing && (
                     <button
                       onClick={() => {
@@ -220,6 +248,7 @@ function WorkspaceDetailsPage() {
                     </button>
                   )}
 
+
                   {canDelete && (
                     <button
                       onClick={handleDelete}
@@ -229,8 +258,11 @@ function WorkspaceDetailsPage() {
                       {isDeleting ? "Deleting..." : "Delete Workspace"}
                     </button>
                   )}
+
                 </div>
+
               </div>
+
 
               <p className="mt-5 text-sm text-slate-500">
                 Created on{" "}
@@ -239,11 +271,13 @@ function WorkspaceDetailsPage() {
                 )}
               </p>
 
+
               {success && (
                 <p className="mt-4 rounded-lg bg-green-50 p-3 text-green-700">
                   {success}
                 </p>
               )}
+
 
               {actionError && (
                 <p className="mt-4 rounded-lg bg-red-50 p-3 text-red-700">
@@ -251,16 +285,21 @@ function WorkspaceDetailsPage() {
                 </p>
               )}
 
+
               {isEditing && canEdit && (
+
                 <form
                   onSubmit={handleUpdate}
                   className="mt-6 border-t border-slate-200 pt-6"
                 >
+
                   <h2 className="text-xl font-semibold">
                     Edit workspace details
                   </h2>
 
+
                   <div className="mt-4">
+
                     <label
                       htmlFor="editName"
                       className="block font-medium text-slate-700"
@@ -277,9 +316,12 @@ function WorkspaceDetailsPage() {
                       disabled={isSaving || isDeleting}
                       className="mt-2 w-full rounded-lg border border-slate-300 px-4 py-3"
                     />
+
                   </div>
 
+
                   <div className="mt-4">
+
                     <label
                       htmlFor="editDescription"
                       className="block font-medium text-slate-700"
@@ -298,9 +340,12 @@ function WorkspaceDetailsPage() {
                       disabled={isSaving || isDeleting}
                       className="mt-2 w-full rounded-lg border border-slate-300 px-4 py-3"
                     />
+
                   </div>
 
+
                   <div className="mt-5 flex gap-3">
+
                     <button
                       type="submit"
                       disabled={isSaving || isDeleting}
@@ -317,33 +362,40 @@ function WorkspaceDetailsPage() {
                     >
                       Cancel
                     </button>
+
                   </div>
+
                 </form>
+
               )}
+
             </section>
 
-            <div className="mt-6 grid items-start gap-6 md:grid-cols-2">
-              <section className="rounded-xl border border-slate-200 bg-white p-6">
-                <h2 className="text-xl font-semibold text-slate-900">
-                  Projects
-                </h2>
 
-                <p className="mt-2 text-slate-600">
-                  Workspace projects will appear here.
-                </p>
-              </section>
+            <div className="mt-6 grid items-start gap-6 md:grid-cols-2">
+
+              <WorkspaceProjects
+                key={workspace.id}
+                workspaceId={workspace.id}
+                currentRole={workspace.role}
+              />
 
               <WorkspaceMembers
                 key={workspace.id}
                 workspaceId={workspace.id}
                 currentRole={workspace.role}
               />
+
             </div>
+
           </>
         )}
+
       </main>
+
     </div>
   );
 }
+
 
 export default WorkspaceDetailsPage;
