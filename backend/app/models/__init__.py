@@ -1,4 +1,5 @@
 from app.models.user import User
+
 from app.models.workspace import Workspace
 
 from app.models.workspace_member import (
@@ -13,6 +14,8 @@ from app.models.project_member import (
     ProjectRole,
 )
 
+from app.models.kanban_column import KanbanColumn
+
 
 __all__ = [
     "User",
@@ -22,4 +25,5 @@ __all__ = [
     "Project",
     "ProjectMember",
     "ProjectRole",
+    "KanbanColumn",
 ]

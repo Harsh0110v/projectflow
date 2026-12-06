@@ -1,7 +1,9 @@
 import logging
 
 from fastapi import FastAPI, HTTPException
+
 from fastapi.middleware.cors import CORSMiddleware
+
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -13,6 +15,7 @@ from app.routers import (
     workspace_member,
     project,
     project_member,
+    kanban_column,
 )
 
 
@@ -50,32 +53,44 @@ app.add_middleware(
 
 
 app.include_router(auth.router)
+
 app.include_router(workspace.router)
+
 app.include_router(workspace_member.router)
+
 app.include_router(project.router)
+
 app.include_router(project_member.router)
+
+app.include_router(kanban_column.router)
 
 
 @app.get("/")
 def root():
+
     return {
         "message": "Welcome to ProjectFlow API"
     }
 
 
 @app.get("/health")
-def health():
+def health_check():
+
     return {
         "status": "ok"
     }
 
 
 @app.get("/health/database")
-def database_health():
+def database_health_check():
 
     try:
+
         with engine.connect() as connection:
-            connection.execute(text("SELECT 1"))
+
+            connection.execute(
+                text("SELECT 1")
+            )
 
         return {
             "status": "ok",
@@ -83,7 +98,10 @@ def database_health():
         }
 
     except SQLAlchemyError:
-        logger.error("Database health check failed")
+
+        logger.error(
+            "Database health check failed"
+        )
 
         raise HTTPException(
             status_code=503,

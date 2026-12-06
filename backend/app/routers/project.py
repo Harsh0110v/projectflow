@@ -1,9 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException, status
+
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+
 from app.models.project import Project
 from app.models.project_member import ProjectMember
 
@@ -31,6 +33,10 @@ from app.schemas.project import (
     ProjectWithRole,
 )
 
+from app.services.kanban_service import (
+    create_default_columns,
+)
+
 
 router = APIRouter(
     prefix="/workspaces/{workspace_id}/projects",
@@ -44,7 +50,9 @@ def build_project_response(
 ) -> ProjectWithRole:
 
     return ProjectWithRole(
-        **ProjectResponse.model_validate(project).model_dump(),
+        **ProjectResponse.model_validate(
+            project
+        ).model_dump(),
         role=role,
     )
 
@@ -75,6 +83,16 @@ def create_project(
     try:
 
         db.add(project)
+
+        # Generate the project ID before creating columns.
+        db.flush()
+
+        create_default_columns(
+            db=db,
+            project_id=project.id,
+        )
+
+        # Save the project and its columns together.
         db.commit()
 
     except SQLAlchemyError:
@@ -113,7 +131,9 @@ def list_projects(
 
         projects = db.scalars(
             select(Project)
-            .where(Project.workspace_id == workspace_id)
+            .where(
+                Project.workspace_id == workspace_id
+            )
             .order_by(
                 Project.created_at.desc(),
                 Project.id.desc(),
@@ -145,7 +165,10 @@ def list_projects(
     ).all()
 
     return [
-        build_project_response(project, role.value)
+        build_project_response(
+            project,
+            role.value,
+        )
         for project, role in results
     ]
 
@@ -155,7 +178,9 @@ def list_projects(
     response_model=ProjectWithRole,
 )
 def get_project(
-    access: ProjectAccess = Depends(get_project_access),
+    access: ProjectAccess = Depends(
+        get_project_access
+    ),
 ):
 
     return build_project_response(
@@ -192,16 +217,19 @@ def update_project(
         project.deadline,
     )
 
-    if start_date and deadline:
+    if (
+        start_date is not None
+        and deadline is not None
+        and deadline < start_date
+    ):
 
-        if deadline < start_date:
-
-            raise HTTPException(
-                status_code=422,
-                detail="Deadline cannot be earlier than start date.",
-            )
+        raise HTTPException(
+            status_code=422,
+            detail="Deadline cannot be earlier than start date.",
+        )
 
     for field, value in updates.items():
+
         setattr(project, field, value)
 
     try:
