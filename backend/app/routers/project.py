@@ -5,13 +5,30 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.project import Project
-from app.models.workspace_member import WorkspaceMember
-from app.core.workspace_permissions import require_workspace_admin
+from app.models.project_member import ProjectMember
+
+from app.models.workspace_member import (
+    WorkspaceMember,
+    WorkspaceRole,
+)
+
+from app.core.workspace_permissions import (
+    get_workspace_membership,
+    require_workspace_admin,
+)
+
+from app.core.project_permissions import (
+    ProjectAccess,
+    get_project_access,
+    require_project_manager,
+    require_project_admin,
+)
 
 from app.schemas.project import (
     ProjectCreate,
     ProjectUpdate,
     ProjectResponse,
+    ProjectWithRole,
 )
 
 
@@ -21,31 +38,20 @@ router = APIRouter(
 )
 
 
-def find_project(
-    workspace_id: int,
-    project_id: int,
-    db: Session,
-) -> Project:
+def build_project_response(
+    project: Project,
+    role: str,
+) -> ProjectWithRole:
 
-    project = db.scalar(
-        select(Project).where(
-            Project.id == project_id,
-            Project.workspace_id == workspace_id,
-        )
+    return ProjectWithRole(
+        **ProjectResponse.model_validate(project).model_dump(),
+        role=role,
     )
-
-    if project is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Project not found",
-        )
-
-    return project
 
 
 @router.post(
     "",
-    response_model=ProjectResponse,
+    response_model=ProjectWithRole,
     status_code=status.HTTP_201_CREATED,
 )
 def create_project(
@@ -67,84 +73,110 @@ def create_project(
     )
 
     try:
+
         db.add(project)
         db.commit()
+
     except SQLAlchemyError:
+
         db.rollback()
 
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            status_code=500,
             detail="Unable to create project",
         )
 
     db.refresh(project)
 
-    return project
+    return build_project_response(
+        project,
+        membership.role.value,
+    )
 
 
 @router.get(
     "",
-    response_model=list[ProjectResponse],
+    response_model=list[ProjectWithRole],
 )
 def list_projects(
     workspace_id: int,
     membership: WorkspaceMember = Depends(
-        require_workspace_admin
+        get_workspace_membership
     ),
     db: Session = Depends(get_db),
 ):
 
-    projects = db.scalars(
-        select(Project)
-        .where(Project.workspace_id == workspace_id)
+    if membership.role in (
+        WorkspaceRole.OWNER,
+        WorkspaceRole.ADMIN,
+    ):
+
+        projects = db.scalars(
+            select(Project)
+            .where(Project.workspace_id == workspace_id)
+            .order_by(
+                Project.created_at.desc(),
+                Project.id.desc(),
+            )
+        ).all()
+
+        return [
+            build_project_response(
+                project,
+                membership.role.value,
+            )
+            for project in projects
+        ]
+
+    results = db.execute(
+        select(Project, ProjectMember.role)
+        .join(
+            ProjectMember,
+            ProjectMember.project_id == Project.id,
+        )
+        .where(
+            Project.workspace_id == workspace_id,
+            ProjectMember.user_id == membership.user_id,
+        )
         .order_by(
             Project.created_at.desc(),
             Project.id.desc(),
         )
     ).all()
 
-    return projects
+    return [
+        build_project_response(project, role.value)
+        for project, role in results
+    ]
 
 
 @router.get(
     "/{project_id}",
-    response_model=ProjectResponse,
+    response_model=ProjectWithRole,
 )
 def get_project(
-    workspace_id: int,
-    project_id: int,
-    membership: WorkspaceMember = Depends(
-        require_workspace_admin
-    ),
-    db: Session = Depends(get_db),
+    access: ProjectAccess = Depends(get_project_access),
 ):
 
-    return find_project(
-        workspace_id,
-        project_id,
-        db,
+    return build_project_response(
+        access.project,
+        access.effective_role,
     )
 
 
 @router.patch(
     "/{project_id}",
-    response_model=ProjectResponse,
+    response_model=ProjectWithRole,
 )
 def update_project(
-    workspace_id: int,
-    project_id: int,
     project_data: ProjectUpdate,
-    membership: WorkspaceMember = Depends(
-        require_workspace_admin
+    access: ProjectAccess = Depends(
+        require_project_manager
     ),
     db: Session = Depends(get_db),
 ):
 
-    project = find_project(
-        workspace_id,
-        project_id,
-        db,
-    )
+    project = access.project
 
     updates = project_data.model_dump(
         exclude_unset=True
@@ -161,9 +193,11 @@ def update_project(
     )
 
     if start_date and deadline:
+
         if deadline < start_date:
+
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=422,
                 detail="Deadline cannot be earlier than start date.",
             )
 
@@ -171,44 +205,45 @@ def update_project(
         setattr(project, field, value)
 
     try:
+
         db.commit()
+
     except SQLAlchemyError:
+
         db.rollback()
 
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            status_code=500,
             detail="Unable to update project",
         )
 
     db.refresh(project)
 
-    return project
+    return build_project_response(
+        project,
+        access.effective_role,
+    )
 
 
 @router.delete("/{project_id}")
 def delete_project(
-    workspace_id: int,
-    project_id: int,
-    membership: WorkspaceMember = Depends(
-        require_workspace_admin
+    access: ProjectAccess = Depends(
+        require_project_admin
     ),
     db: Session = Depends(get_db),
 ):
 
-    project = find_project(
-        workspace_id,
-        project_id,
-        db,
-    )
-
     try:
-        db.delete(project)
+
+        db.delete(access.project)
         db.commit()
+
     except SQLAlchemyError:
+
         db.rollback()
 
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            status_code=500,
             detail="Unable to delete project",
         )
 

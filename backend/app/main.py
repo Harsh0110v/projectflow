@@ -12,6 +12,7 @@ from app.routers import (
     workspace,
     workspace_member,
     project,
+    project_member,
 )
 
 
@@ -52,6 +53,7 @@ app.include_router(auth.router)
 app.include_router(workspace.router)
 app.include_router(workspace_member.router)
 app.include_router(project.router)
+app.include_router(project_member.router)
 
 
 @app.get("/")

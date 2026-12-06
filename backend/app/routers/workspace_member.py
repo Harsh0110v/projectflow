@@ -1,35 +1,40 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import select, delete
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.user import User
+from app.models.project import Project
+from app.models.project_member import ProjectMember
+
 from app.models.workspace_member import (
     WorkspaceMember,
-    WorkspaceRole
+    WorkspaceRole,
 )
-from app.schemas.workspace_member import (
-    WorkspaceMemberCreate,
-    WorkspaceMemberUpdate,
-    WorkspaceMemberResponse
-)
+
 from app.core.workspace_permissions import (
     get_workspace_membership,
     require_workspace_admin,
-    require_workspace_owner
+    require_workspace_owner,
+)
+
+from app.schemas.workspace_member import (
+    WorkspaceMemberCreate,
+    WorkspaceMemberUpdate,
+    WorkspaceMemberResponse,
 )
 
 
 router = APIRouter(
     prefix="/workspaces/{workspace_id}/members",
-    tags=["Workspace Members"]
+    tags=["Workspace Members"],
 )
 
 
 def build_member_response(
     membership: WorkspaceMember,
-    user: User
+    user: User,
 ) -> WorkspaceMemberResponse:
 
     return WorkspaceMemberResponse(
@@ -39,37 +44,36 @@ def build_member_response(
         full_name=user.full_name,
         email=user.email,
         role=membership.role,
-        joined_at=membership.joined_at
+        joined_at=membership.joined_at,
     )
 
 
 @router.get(
     "",
-    response_model=list[WorkspaceMemberResponse]
+    response_model=list[WorkspaceMemberResponse],
 )
-def get_workspace_members(
+def list_workspace_members(
     workspace_id: int,
     membership: WorkspaceMember = Depends(
         get_workspace_membership
     ),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
-    statement = (
+
+    results = db.execute(
         select(WorkspaceMember, User)
         .join(
             User,
-            WorkspaceMember.user_id == User.id
+            User.id == WorkspaceMember.user_id,
         )
         .where(
             WorkspaceMember.workspace_id == workspace_id
         )
         .order_by(
             WorkspaceMember.joined_at,
-            WorkspaceMember.id
+            WorkspaceMember.id,
         )
-    )
-
-    results = db.execute(statement).all()
+    ).all()
 
     return [
         build_member_response(member, user)
@@ -80,7 +84,7 @@ def get_workspace_members(
 @router.post(
     "",
     response_model=WorkspaceMemberResponse,
-    status_code=status.HTTP_201_CREATED
+    status_code=status.HTTP_201_CREATED,
 )
 def add_workspace_member(
     workspace_id: int,
@@ -88,67 +92,71 @@ def add_workspace_member(
     membership: WorkspaceMember = Depends(
         require_workspace_admin
     ),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
+
     if (
         membership.role == WorkspaceRole.ADMIN
         and member_data.role == "admin"
     ):
         raise HTTPException(
             status_code=403,
-            detail="Only the owner can assign administrator roles"
+            detail="Only the owner can assign administrator roles",
         )
 
     user = db.scalar(
         select(User).where(
             User.email == member_data.email.lower(),
-            User.is_active.is_(True)
+            User.is_active.is_(True),
         )
     )
 
     if user is None:
         raise HTTPException(
             status_code=404,
-            detail="Active user not found"
+            detail="Active user not found",
         )
 
     existing_member = db.scalar(
         select(WorkspaceMember).where(
             WorkspaceMember.workspace_id == workspace_id,
-            WorkspaceMember.user_id == user.id
+            WorkspaceMember.user_id == user.id,
         )
     )
 
-    if existing_member:
+    if existing_member is not None:
         raise HTTPException(
             status_code=409,
-            detail="User is already a workspace member"
+            detail="User is already a workspace member",
         )
 
     new_member = WorkspaceMember(
         workspace_id=workspace_id,
         user_id=user.id,
-        role=WorkspaceRole(member_data.role)
+        role=WorkspaceRole(member_data.role),
     )
 
     try:
+
         db.add(new_member)
         db.commit()
 
     except IntegrityError:
+
         db.rollback()
 
         raise HTTPException(
             status_code=409,
-            detail="Membership could not be created due to a data conflict"
+            detail="User is already a workspace member",
         )
 
     except SQLAlchemyError:
+
         db.rollback()
 
         raise HTTPException(
             status_code=500,
-            detail="Unable to add workspace member"
+            detail="Unable to add workspace member",
         )
 
     db.refresh(new_member)
@@ -158,7 +166,7 @@ def add_workspace_member(
 
 @router.patch(
     "/{user_id}",
-    response_model=WorkspaceMemberResponse
+    response_model=WorkspaceMemberResponse,
 )
 def update_workspace_member(
     workspace_id: int,
@@ -167,25 +175,29 @@ def update_workspace_member(
     membership: WorkspaceMember = Depends(
         require_workspace_owner
     ),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
+
     target_member = db.scalar(
-        select(WorkspaceMember).where(
+        select(WorkspaceMember)
+        .where(
             WorkspaceMember.workspace_id == workspace_id,
-            WorkspaceMember.user_id == user_id
+            WorkspaceMember.user_id == user_id,
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
 
     if target_member is None:
         raise HTTPException(
             status_code=404,
-            detail="Workspace member not found"
+            detail="Workspace member not found",
         )
 
     if target_member.role == WorkspaceRole.OWNER:
         raise HTTPException(
             status_code=403,
-            detail="Workspace owner role cannot be changed"
+            detail="Workspace owner role cannot be changed",
         )
 
     user = db.get(User, user_id)
@@ -193,20 +205,22 @@ def update_workspace_member(
     if user is None:
         raise HTTPException(
             status_code=404,
-            detail="User not found"
+            detail="User not found",
         )
 
     target_member.role = WorkspaceRole(member_data.role)
 
     try:
+
         db.commit()
 
     except SQLAlchemyError:
+
         db.rollback()
 
         raise HTTPException(
             status_code=500,
-            detail="Unable to update member role"
+            detail="Unable to update member role",
         )
 
     db.refresh(target_member)
@@ -221,25 +235,29 @@ def remove_workspace_member(
     membership: WorkspaceMember = Depends(
         require_workspace_admin
     ),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
+
     target_member = db.scalar(
-        select(WorkspaceMember).where(
+        select(WorkspaceMember)
+        .where(
             WorkspaceMember.workspace_id == workspace_id,
-            WorkspaceMember.user_id == user_id
+            WorkspaceMember.user_id == user_id,
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
 
     if target_member is None:
         raise HTTPException(
             status_code=404,
-            detail="Workspace member not found"
+            detail="Workspace member not found",
         )
 
     if target_member.role == WorkspaceRole.OWNER:
         raise HTTPException(
             status_code=403,
-            detail="Workspace owner cannot be removed"
+            detail="Workspace owner cannot be removed",
         )
 
     if (
@@ -248,21 +266,41 @@ def remove_workspace_member(
     ):
         raise HTTPException(
             status_code=403,
-            detail="Only the owner can remove administrators"
+            detail="Only the owner can remove administrators",
         )
 
     try:
+
+        # Find all projects belonging to this workspace.
+        workspace_projects = select(Project.id).where(
+            Project.workspace_id == workspace_id
+        )
+
+        # Remove the user's assignments from those projects.
+        db.execute(
+            delete(ProjectMember).where(
+                ProjectMember.user_id == user_id,
+                ProjectMember.project_id.in_(
+                    workspace_projects
+                ),
+            )
+        )
+
+        # Remove the workspace membership.
         db.delete(target_member)
+
+        # Save both changes in one transaction.
         db.commit()
 
     except SQLAlchemyError:
+
         db.rollback()
 
         raise HTTPException(
             status_code=500,
-            detail="Unable to remove workspace member"
+            detail="Unable to remove workspace member",
         )
 
     return {
         "message": "Workspace member removed successfully"
-    }   
+    }

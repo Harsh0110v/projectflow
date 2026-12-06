@@ -1,8 +1,15 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+
+import {
+  Link,
+  useNavigate,
+  useParams,
+} from "react-router-dom";
 
 import Navbar from "../components/Navbar";
+import ProjectMembers from "../components/ProjectMembers";
+
 import { useAuth } from "../context/useAuth";
 
 import {
@@ -15,9 +22,8 @@ import type { Project } from "../types/project";
 
 
 function formatDate(value: string | null) {
-  if (!value) {
-    return "Not set";
-  }
+
+  if (!value) return "Not set";
 
   return new Date(`${value}T00:00:00`).toLocaleDateString(
     "en-GB",
@@ -30,10 +36,12 @@ function formatDate(value: string | null) {
 }
 
 
-function ProjectDetailsPage() {
+export default function ProjectDetailsPage() {
 
   const { workspaceId, projectId } = useParams();
+
   const { token } = useAuth();
+
   const navigate = useNavigate();
 
   const workspaceNumber = Number(workspaceId);
@@ -61,31 +69,49 @@ function ProjectDetailsPage() {
   const [actionError, setActionError] = useState("");
   const [success, setSuccess] = useState("");
 
+  const canDelete =
+    project?.role === "owner" ||
+    project?.role === "admin";
+
+  const canEdit =
+    canDelete ||
+    project?.role === "manager";
+
 
   useEffect(() => {
 
-    if (!token || !validIds) {
-      return;
-    }
+    if (!token || !validIds) return;
 
     let cancelled = false;
 
-    getProject(workspaceNumber, projectNumber, token)
+    getProject(
+      workspaceNumber,
+      projectNumber,
+      token,
+    )
       .then((data) => {
 
         if (!cancelled) {
+
           setProject(data);
           setName(data.name);
           setDescription(data.description || "");
           setStartDate(data.start_date || "");
           setDeadline(data.deadline || "");
+
         }
 
       })
-      .catch((err: Error) => {
+      .catch((err) => {
 
         if (!cancelled) {
-          setError(err.message);
+
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Unable to load project.",
+          );
+
         }
 
       })
@@ -101,33 +127,61 @@ function ProjectDetailsPage() {
       cancelled = true;
     };
 
-  }, [workspaceNumber, projectNumber, token, validIds]);
+  }, [
+    workspaceNumber,
+    projectNumber,
+    token,
+    validIds,
+  ]);
 
 
-  async function handleUpdate(
+  function cancelEditing() {
+
+    if (!project) return;
+
+    setName(project.name);
+    setDescription(project.description || "");
+    setStartDate(project.start_date || "");
+    setDeadline(project.deadline || "");
+
+    setIsEditing(false);
+    setActionError("");
+
+  }
+
+
+  async function handleUpdateProject(
     event: FormEvent<HTMLFormElement>,
   ) {
 
     event.preventDefault();
 
-    if (!token || !project || isSaving || isDeleting) {
-      return;
-    }
+    if (
+      !token ||
+      !project ||
+      !canEdit ||
+      isSaving ||
+      isDeleting
+    ) return;
 
     setActionError("");
     setSuccess("");
 
     if (name.trim().length < 2) {
+
       setActionError(
         "Project name must contain at least 2 characters.",
       );
+
       return;
     }
 
     if (startDate && deadline && deadline < startDate) {
+
       setActionError(
         "Deadline cannot be earlier than start date.",
       );
+
       return;
     }
 
@@ -148,6 +202,7 @@ function ProjectDetailsPage() {
       );
 
       setProject(updatedProject);
+
       setName(updatedProject.name);
       setDescription(updatedProject.description || "");
       setStartDate(updatedProject.start_date || "");
@@ -172,23 +227,25 @@ function ProjectDetailsPage() {
   }
 
 
-  async function handleDelete() {
+  async function handleDeleteProject() {
 
-    if (!token || !project || isDeleting || isSaving) {
-      return;
-    }
+    if (
+      !token ||
+      !project ||
+      !canDelete ||
+      isDeleting ||
+      isSaving
+    ) return;
 
     const confirmed = window.confirm(
       `Are you sure you want to delete "${project.name}"? This action cannot be undone.`,
     );
 
-    if (!confirmed) {
-      return;
-    }
+    if (!confirmed) return;
 
+    setIsDeleting(true);
     setActionError("");
     setSuccess("");
-    setIsDeleting(true);
 
     try {
 
@@ -198,9 +255,10 @@ function ProjectDetailsPage() {
         token,
       );
 
-      navigate(`/workspaces/${workspaceNumber}`, {
-        replace: true,
-      });
+      navigate(
+        `/workspaces/${workspaceNumber}`,
+        { replace: true },
+      );
 
     } catch (err) {
 
@@ -218,23 +276,8 @@ function ProjectDetailsPage() {
   }
 
 
-  function cancelEditing() {
-
-    if (!project) {
-      return;
-    }
-
-    setName(project.name);
-    setDescription(project.description || "");
-    setStartDate(project.start_date || "");
-    setDeadline(project.deadline || "");
-
-    setIsEditing(false);
-    setActionError("");
-  }
-
-
   return (
+
     <div className="min-h-screen bg-slate-100">
 
       <Navbar />
@@ -247,25 +290,22 @@ function ProjectDetailsPage() {
               ? `/workspaces/${workspaceNumber}`
               : "/workspaces"
           }
-          className="font-medium text-indigo-600 hover:text-indigo-800"
+          className="text-sm font-medium text-indigo-600 hover:text-indigo-800"
         >
-          &larr; Back to Workspace
+          ← Back to Workspace
         </Link>
-
 
         {!validIds && (
           <p className="mt-6 rounded-lg bg-red-50 p-4 text-red-700">
-            Invalid workspace or project ID.
+            Invalid project or workspace ID.
           </p>
         )}
 
-
         {validIds && isLoading && (
-          <p className="mt-6 text-slate-600">
+          <p className="mt-6 text-slate-500">
             Loading project...
           </p>
         )}
-
 
         {error && (
           <p className="mt-6 rounded-lg bg-red-50 p-4 text-red-700">
@@ -273,8 +313,7 @@ function ProjectDetailsPage() {
           </p>
         )}
 
-
-        {validIds && !isLoading && !error && project && (
+        {project && !error && (
 
           <>
 
@@ -282,22 +321,32 @@ function ProjectDetailsPage() {
 
               <div className="flex flex-wrap items-start justify-between gap-4">
 
-                <div className="min-w-0 flex-1">
+                <div>
 
-                  <h1 className="break-words text-3xl font-bold text-slate-900">
-                    {project.name}
-                  </h1>
+                  <div className="flex flex-wrap items-center gap-3">
 
-                  <p className="mt-3 whitespace-pre-wrap break-words text-slate-600">
-                    {project.description || "No description provided."}
+                    <h1 className="text-3xl font-bold text-slate-900">
+                      {project.name}
+                    </h1>
+
+                    <span className="rounded-full bg-indigo-50 px-3 py-1 text-sm font-medium capitalize text-indigo-700">
+                      {project.role === "manager"
+                        ? "Project Manager"
+                        : project.role}
+                    </span>
+
+                  </div>
+
+                  <p className="mt-3 whitespace-pre-wrap text-slate-600">
+                    {project.description || "No description"}
                   </p>
 
                 </div>
 
+                <div className="flex flex-wrap gap-2">
 
-                <div className="flex flex-wrap gap-3">
+                  {canEdit && !isEditing && (
 
-                  {!isEditing && (
                     <button
                       type="button"
                       disabled={isDeleting}
@@ -306,26 +355,31 @@ function ProjectDetailsPage() {
                         setActionError("");
                         setSuccess("");
                       }}
-                      className="rounded-lg border border-slate-300 px-4 py-2 font-medium hover:bg-slate-100 disabled:opacity-50"
+                      className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
                     >
                       Edit Project
                     </button>
+
                   )}
 
+                  {canDelete && (
 
-                  <button
-                    type="button"
-                    onClick={handleDelete}
-                    disabled={isDeleting || isSaving}
-                    className="rounded-lg bg-red-600 px-4 py-2 font-medium text-white hover:bg-red-700 disabled:opacity-50"
-                  >
-                    {isDeleting ? "Deleting..." : "Delete Project"}
-                  </button>
+                    <button
+                      type="button"
+                      disabled={isDeleting || isSaving}
+                      onClick={handleDeleteProject}
+                      className="rounded-lg border border-red-200 px-4 py-2 text-sm font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
+                    >
+                      {isDeleting
+                        ? "Deleting..."
+                        : "Delete Project"}
+                    </button>
+
+                  )}
 
                 </div>
 
               </div>
-
 
               <div className="mt-6 grid gap-4 sm:grid-cols-3">
 
@@ -335,12 +389,11 @@ function ProjectDetailsPage() {
                     Start date
                   </p>
 
-                  <p className="mt-1 font-semibold text-slate-900">
+                  <p className="mt-1 font-medium">
                     {formatDate(project.start_date)}
                   </p>
 
                 </div>
-
 
                 <div className="rounded-lg bg-slate-50 p-4">
 
@@ -348,12 +401,11 @@ function ProjectDetailsPage() {
                     Deadline
                   </p>
 
-                  <p className="mt-1 font-semibold text-slate-900">
+                  <p className="mt-1 font-medium">
                     {formatDate(project.deadline)}
                   </p>
 
                 </div>
-
 
                 <div className="rounded-lg bg-slate-50 p-4">
 
@@ -361,48 +413,44 @@ function ProjectDetailsPage() {
                     Created on
                   </p>
 
-                  <p className="mt-1 font-semibold text-slate-900">
-                    {new Date(project.created_at).toLocaleDateString(
-                      "en-GB",
-                    )}
+                  <p className="mt-1 font-medium">
+                    {new Date(
+                      project.created_at,
+                    ).toLocaleDateString("en-GB")}
                   </p>
 
                 </div>
 
               </div>
 
-
               {success && (
-                <p className="mt-4 rounded-lg bg-green-50 p-3 text-green-700">
+                <p className="mt-4 rounded-lg bg-green-50 p-3 text-sm text-green-700">
                   {success}
                 </p>
               )}
 
-
               {actionError && (
-                <p className="mt-4 rounded-lg bg-red-50 p-3 text-red-700">
+                <p className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">
                   {actionError}
                 </p>
               )}
 
-
-              {isEditing && (
+              {isEditing && canEdit && (
 
                 <form
-                  onSubmit={handleUpdate}
-                  className="mt-6 space-y-4 border-t border-slate-200 pt-6"
+                  onSubmit={handleUpdateProject}
+                  className="mt-6 space-y-4 rounded-lg bg-slate-50 p-5"
                 >
 
-                  <h2 className="text-xl font-semibold text-slate-900">
+                  <h2 className="text-lg font-semibold">
                     Edit project details
                   </h2>
-
 
                   <div>
 
                     <label
                       htmlFor="edit-project-name"
-                      className="mb-1 block font-medium text-slate-700"
+                      className="mb-1 block text-sm font-medium"
                     >
                       Project name
                     </label>
@@ -410,21 +458,22 @@ function ProjectDetailsPage() {
                     <input
                       id="edit-project-name"
                       value={name}
-                      onChange={(event) => setName(event.target.value)}
-                      required
+                      onChange={(event) =>
+                        setName(event.target.value)
+                      }
                       maxLength={150}
-                      disabled={isSaving || isDeleting}
-                      className="w-full rounded-lg border border-slate-300 px-4 py-3"
+                      required
+                      disabled={isSaving}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
                     />
 
                   </div>
-
 
                   <div>
 
                     <label
                       htmlFor="edit-project-description"
-                      className="mb-1 block font-medium text-slate-700"
+                      className="mb-1 block text-sm font-medium"
                     >
                       Description
                     </label>
@@ -432,77 +481,82 @@ function ProjectDetailsPage() {
                     <textarea
                       id="edit-project-description"
                       value={description}
-                      onChange={(event) => setDescription(event.target.value)}
-                      maxLength={5000}
+                      onChange={(event) =>
+                        setDescription(event.target.value)
+                      }
                       rows={4}
-                      disabled={isSaving || isDeleting}
-                      className="w-full rounded-lg border border-slate-300 px-4 py-3"
+                      maxLength={5000}
+                      disabled={isSaving}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
                     />
 
                   </div>
-
 
                   <div className="grid gap-4 sm:grid-cols-2">
 
                     <div>
 
                       <label
-                        htmlFor="edit-project-start"
-                        className="mb-1 block font-medium text-slate-700"
+                        htmlFor="edit-start-date"
+                        className="mb-1 block text-sm font-medium"
                       >
                         Start date
                       </label>
 
                       <input
-                        id="edit-project-start"
+                        id="edit-start-date"
                         type="date"
                         value={startDate}
-                        onChange={(event) => setStartDate(event.target.value)}
-                        disabled={isSaving || isDeleting}
-                        className="w-full rounded-lg border border-slate-300 px-4 py-3"
+                        onChange={(event) =>
+                          setStartDate(event.target.value)
+                        }
+                        disabled={isSaving}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
                       />
 
                     </div>
 
-
                     <div>
 
                       <label
-                        htmlFor="edit-project-deadline"
-                        className="mb-1 block font-medium text-slate-700"
+                        htmlFor="edit-deadline"
+                        className="mb-1 block text-sm font-medium"
                       >
                         Deadline
                       </label>
 
                       <input
-                        id="edit-project-deadline"
+                        id="edit-deadline"
                         type="date"
                         value={deadline}
-                        onChange={(event) => setDeadline(event.target.value)}
-                        disabled={isSaving || isDeleting}
-                        className="w-full rounded-lg border border-slate-300 px-4 py-3"
+                        onChange={(event) =>
+                          setDeadline(event.target.value)
+                        }
+                        disabled={isSaving}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
                       />
 
                     </div>
 
                   </div>
 
-
                   <div className="flex gap-3">
 
                     <button
                       type="submit"
                       disabled={isSaving || isDeleting}
-                      className="rounded-lg bg-indigo-600 px-5 py-3 font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                      className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
                     >
-                      {isSaving ? "Saving..." : "Save Changes"}
+                      {isSaving
+                        ? "Saving..."
+                        : "Save Changes"}
                     </button>
 
                     <button
                       type="button"
+                      disabled={isSaving}
                       onClick={cancelEditing}
-                      disabled={isSaving || isDeleting}
-                      className="rounded-lg border border-slate-300 px-5 py-3 hover:bg-slate-100 disabled:opacity-50"
+                      className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium"
                     >
                       Cancel
                     </button>
@@ -515,8 +569,7 @@ function ProjectDetailsPage() {
 
             </section>
 
-
-            <div className="mt-6 grid items-start gap-6 md:grid-cols-2">
+            <div className="mt-6 grid items-start gap-6 lg:grid-cols-2">
 
               <section className="rounded-xl border border-slate-200 bg-white p-6">
 
@@ -524,24 +577,18 @@ function ProjectDetailsPage() {
                   Kanban Board
                 </h2>
 
-                <p className="mt-2 text-slate-600">
+                <p className="mt-3 text-sm text-slate-500">
                   Project tasks and Kanban columns will appear here.
                 </p>
 
               </section>
 
-
-              <section className="rounded-xl border border-slate-200 bg-white p-6">
-
-                <h2 className="text-xl font-semibold text-slate-900">
-                  Project Members
-                </h2>
-
-                <p className="mt-2 text-slate-600">
-                  Assigned project members will appear here.
-                </p>
-
-              </section>
+              <ProjectMembers
+                key={project.id}
+                workspaceId={workspaceNumber}
+                projectId={projectNumber}
+                currentRole={project.role}
+              />
 
             </div>
 
@@ -552,8 +599,6 @@ function ProjectDetailsPage() {
       </main>
 
     </div>
+
   );
 }
-
-
-export default ProjectDetailsPage;

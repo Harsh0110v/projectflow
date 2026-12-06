@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+
+import {
+  Link,
+  useNavigate,
+  useParams,
+} from "react-router-dom";
 
 import Navbar from "../components/Navbar";
 import WorkspaceMembers from "../components/WorkspaceMembers";
@@ -14,96 +19,144 @@ import {
   deleteWorkspace,
 } from "../services/workspaceService";
 
-import type { WorkspaceWithRole } from "../types/workspace";
+import type {
+  WorkspaceWithRole,
+} from "../types/workspace";
 
 
-function WorkspaceDetailsPage() {
+export default function WorkspaceDetailsPage() {
+
   const { workspaceId } = useParams();
+
   const { token } = useAuth();
+
   const navigate = useNavigate();
 
-  const id = Number(workspaceId);
+  const workspaceNumber = Number(workspaceId);
+
+  const validId =
+    Number.isSafeInteger(workspaceNumber) &&
+    workspaceNumber > 0;
 
   const [workspace, setWorkspace] =
     useState<WorkspaceWithRole | null>(null);
 
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+
   const [isLoading, setIsLoading] = useState(true);
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+
   const [error, setError] = useState("");
   const [actionError, setActionError] = useState("");
   const [success, setSuccess] = useState("");
-
-
-  useEffect(() => {
-    if (!token || !Number.isSafeInteger(id) || id <= 0) {
-      return;
-    }
-
-    let cancelled = false;
-
-    getWorkspace(id, token)
-      .then((data) => {
-        if (!cancelled) {
-          setWorkspace(data);
-          setName(data.name);
-          setDescription(data.description || "");
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setError(err.message);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setIsLoading(false);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [id, token]);
-
 
   const canEdit =
     workspace?.role === "owner" ||
     workspace?.role === "admin";
 
-  const canDelete = workspace?.role === "owner";
+  const canDelete =
+    workspace?.role === "owner";
 
 
-  async function handleUpdate(event: FormEvent<HTMLFormElement>) {
+  useEffect(() => {
+
+    if (!token || !validId) return;
+
+    let cancelled = false;
+
+    getWorkspace(workspaceNumber, token)
+      .then((data) => {
+
+        if (!cancelled) {
+
+          setWorkspace(data);
+          setName(data.name);
+          setDescription(data.description || "");
+
+        }
+
+      })
+      .catch((err) => {
+
+        if (!cancelled) {
+
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Unable to load workspace.",
+          );
+
+        }
+
+      })
+      .finally(() => {
+
+        if (!cancelled) {
+          setIsLoading(false);
+        }
+
+      });
+
+    return () => {
+      cancelled = true;
+    };
+
+  }, [workspaceNumber, token, validId]);
+
+
+  function cancelEditing() {
+
+    if (!workspace) return;
+
+    setName(workspace.name);
+    setDescription(workspace.description || "");
+
+    setIsEditing(false);
+    setActionError("");
+
+  }
+
+
+  async function handleUpdateWorkspace(
+    event: FormEvent<HTMLFormElement>,
+  ) {
+
     event.preventDefault();
 
-    if (!token || !workspace || !canEdit || isSaving || isDeleting) {
-      return;
-    }
+    if (
+      !token ||
+      !workspace ||
+      !canEdit ||
+      isSaving ||
+      isDeleting
+    ) return;
 
     setActionError("");
     setSuccess("");
 
     if (name.trim().length < 2) {
+
       setActionError(
-        "Workspace name must contain at least 2 characters."
+        "Workspace name must contain at least 2 characters.",
       );
+
       return;
     }
 
     setIsSaving(true);
 
     try {
+
       const updatedWorkspace = await updateWorkspace(
-        id,
+        workspaceNumber,
         {
           name: name.trim(),
           description: description.trim() || null,
         },
-        token
+        token,
       );
 
       setWorkspace({
@@ -112,64 +165,83 @@ function WorkspaceDetailsPage() {
       });
 
       setName(updatedWorkspace.name);
-      setDescription(updatedWorkspace.description || "");
+
+      setDescription(
+        updatedWorkspace.description || "",
+      );
+
       setIsEditing(false);
-      setSuccess("Workspace updated successfully.");
+
+      setSuccess(
+        "Workspace updated successfully.",
+      );
 
     } catch (err) {
+
       setActionError(
         err instanceof Error
           ? err.message
-          : "Unable to update workspace."
+          : "Unable to update workspace.",
       );
+
     } finally {
+
       setIsSaving(false);
+
     }
   }
 
 
-  async function handleDelete() {
-    if (!token || !workspace || !canDelete || isDeleting || isSaving) {
-      return;
-    }
+  async function handleDeleteWorkspace() {
+
+    if (
+      !token ||
+      !workspace ||
+      !canDelete ||
+      isDeleting ||
+      isSaving
+    ) return;
 
     const confirmed = window.confirm(
-      `Are you sure you want to delete "${workspace.name}"? This will also delete its projects. This action cannot be undone.`
+      `Are you sure you want to delete "${workspace.name}"? All projects in this workspace will also be deleted. This action cannot be undone.`,
     );
 
     if (!confirmed) return;
 
+    setIsDeleting(true);
     setActionError("");
     setSuccess("");
-    setIsDeleting(true);
 
     try {
-      await deleteWorkspace(id, token);
-      navigate("/workspaces", { replace: true });
+
+      await deleteWorkspace(
+        workspaceNumber,
+        token,
+      );
+
+      navigate(
+        "/workspaces",
+        { replace: true },
+      );
 
     } catch (err) {
+
       setActionError(
         err instanceof Error
           ? err.message
-          : "Unable to delete workspace."
+          : "Unable to delete workspace.",
       );
+
     } finally {
+
       setIsDeleting(false);
+
     }
   }
 
 
-  function cancelEditing() {
-    if (!workspace) return;
-
-    setName(workspace.name);
-    setDescription(workspace.description || "");
-    setIsEditing(false);
-    setActionError("");
-  }
-
-
   return (
+
     <div className="min-h-screen bg-slate-100">
 
       <Navbar />
@@ -178,35 +250,39 @@ function WorkspaceDetailsPage() {
 
         <Link
           to="/workspaces"
-          className="font-medium text-indigo-600 hover:text-indigo-800"
+          className="text-sm font-medium text-indigo-600 hover:text-indigo-800"
         >
-          &larr; Back to Workspaces
+          ← Back to Workspaces
         </Link>
 
+        {!validId && (
 
-        {(!Number.isSafeInteger(id) || id <= 0) && (
           <p className="mt-6 rounded-lg bg-red-50 p-4 text-red-700">
             Invalid workspace ID.
           </p>
+
         )}
 
+        {validId && isLoading && (
 
-        {isLoading && Number.isSafeInteger(id) && id > 0 && (
-          <p className="mt-6 text-slate-600">
+          <p className="mt-6 text-slate-500">
             Loading workspace...
           </p>
+
         )}
 
-
         {error && (
+
           <p className="mt-6 rounded-lg bg-red-50 p-4 text-red-700">
             {error}
           </p>
+
         )}
 
+        {workspace && !error && (
 
-        {!isLoading && !error && workspace && (
           <>
+
             <section className="mt-6 rounded-xl border border-slate-200 bg-white p-6">
 
               <div className="flex flex-wrap items-start justify-between gap-4">
@@ -215,150 +291,173 @@ function WorkspaceDetailsPage() {
 
                   <div className="flex flex-wrap items-center gap-3">
 
-                    <h1 className="break-words text-3xl font-bold text-slate-900">
+                    <h1 className="text-3xl font-bold text-slate-900">
                       {workspace.name}
                     </h1>
 
-                    <span className="rounded-full bg-indigo-100 px-3 py-1 text-sm font-medium capitalize text-indigo-700">
+                    <span className="rounded-full bg-indigo-50 px-3 py-1 text-sm font-medium capitalize text-indigo-700">
                       {workspace.role}
                     </span>
 
                   </div>
 
-                  <p className="mt-3 whitespace-pre-wrap break-words text-slate-600">
-                    {workspace.description || "No description provided."}
+                  <p className="mt-3 whitespace-pre-wrap text-slate-600">
+                    {workspace.description || "No description"}
                   </p>
 
                 </div>
 
-
-                <div className="flex flex-wrap gap-3">
+                <div className="flex flex-wrap gap-2">
 
                   {canEdit && !isEditing && (
+
                     <button
+                      type="button"
+                      disabled={isDeleting}
                       onClick={() => {
+
                         setIsEditing(true);
                         setActionError("");
                         setSuccess("");
+
                       }}
-                      disabled={isDeleting}
-                      className="rounded-lg border border-slate-300 px-4 py-2 font-medium hover:bg-slate-100 disabled:opacity-50"
+                      className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
                     >
                       Edit Workspace
                     </button>
+
                   )}
 
-
                   {canDelete && (
+
                     <button
-                      onClick={handleDelete}
+                      type="button"
                       disabled={isDeleting || isSaving}
-                      className="rounded-lg bg-red-600 px-4 py-2 font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                      onClick={handleDeleteWorkspace}
+                      className="rounded-lg border border-red-200 px-4 py-2 text-sm font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
                     >
-                      {isDeleting ? "Deleting..." : "Delete Workspace"}
+                      {isDeleting
+                        ? "Deleting..."
+                        : "Delete Workspace"}
                     </button>
+
                   )}
 
                 </div>
 
               </div>
 
+              <div className="mt-6 rounded-lg bg-slate-50 p-4">
 
-              <p className="mt-5 text-sm text-slate-500">
-                Created on{" "}
-                {new Date(workspace.created_at).toLocaleDateString(
-                  "en-GB"
-                )}
-              </p>
+                <p className="text-sm text-slate-500">
+                  Created on
+                </p>
 
+                <p className="mt-1 font-medium text-slate-900">
+
+                  {new Date(
+                    workspace.created_at,
+                  ).toLocaleDateString("en-GB", {
+                    day: "numeric",
+                    month: "long",
+                    year: "numeric",
+                  })}
+
+                </p>
+
+              </div>
 
               {success && (
-                <p className="mt-4 rounded-lg bg-green-50 p-3 text-green-700">
+
+                <p className="mt-4 rounded-lg bg-green-50 p-3 text-sm text-green-700">
                   {success}
                 </p>
-              )}
 
+              )}
 
               {actionError && (
-                <p className="mt-4 rounded-lg bg-red-50 p-3 text-red-700">
+
+                <p className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">
                   {actionError}
                 </p>
-              )}
 
+              )}
 
               {isEditing && canEdit && (
 
                 <form
-                  onSubmit={handleUpdate}
-                  className="mt-6 border-t border-slate-200 pt-6"
+                  onSubmit={handleUpdateWorkspace}
+                  className="mt-6 space-y-4 rounded-lg bg-slate-50 p-5"
                 >
 
-                  <h2 className="text-xl font-semibold">
+                  <h2 className="text-lg font-semibold text-slate-900">
                     Edit workspace details
                   </h2>
 
-
-                  <div className="mt-4">
+                  <div>
 
                     <label
-                      htmlFor="editName"
-                      className="block font-medium text-slate-700"
+                      htmlFor="edit-workspace-name"
+                      className="mb-1 block text-sm font-medium text-slate-700"
                     >
                       Workspace name
                     </label>
 
                     <input
-                      id="editName"
+                      id="edit-workspace-name"
+                      type="text"
                       value={name}
-                      onChange={(event) => setName(event.target.value)}
+                      onChange={(event) =>
+                        setName(event.target.value)
+                      }
                       required
                       maxLength={100}
-                      disabled={isSaving || isDeleting}
-                      className="mt-2 w-full rounded-lg border border-slate-300 px-4 py-3"
+                      disabled={isSaving}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
                     />
 
                   </div>
 
-
-                  <div className="mt-4">
+                  <div>
 
                     <label
-                      htmlFor="editDescription"
-                      className="block font-medium text-slate-700"
+                      htmlFor="edit-workspace-description"
+                      className="mb-1 block text-sm font-medium text-slate-700"
                     >
                       Description
                     </label>
 
                     <textarea
-                      id="editDescription"
+                      id="edit-workspace-description"
                       value={description}
                       onChange={(event) =>
                         setDescription(event.target.value)
                       }
-                      maxLength={2000}
                       rows={4}
-                      disabled={isSaving || isDeleting}
-                      className="mt-2 w-full rounded-lg border border-slate-300 px-4 py-3"
+                      maxLength={2000}
+                      disabled={isSaving}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
                     />
 
                   </div>
 
-
-                  <div className="mt-5 flex gap-3">
+                  <div className="flex gap-3">
 
                     <button
                       type="submit"
                       disabled={isSaving || isDeleting}
-                      className="rounded-lg bg-indigo-600 px-5 py-3 text-white hover:bg-indigo-700 disabled:opacity-50"
+                      className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
                     >
-                      {isSaving ? "Saving..." : "Save Changes"}
+                      {isSaving
+                        ? "Saving..."
+                        : "Save Changes"}
                     </button>
 
                     <button
                       type="button"
+                      disabled={isSaving}
                       onClick={cancelEditing}
-                      disabled={isSaving || isDeleting}
-                      className="rounded-lg border border-slate-300 px-5 py-3 hover:bg-slate-100 disabled:opacity-50"
+                      className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
                     >
                       Cancel
                     </button>
@@ -371,17 +470,16 @@ function WorkspaceDetailsPage() {
 
             </section>
 
-
             <div className="mt-6 grid items-start gap-6 md:grid-cols-2">
 
               <WorkspaceProjects
-                key={workspace.id}
+                key={`projects-${workspace.id}`}
                 workspaceId={workspace.id}
                 currentRole={workspace.role}
               />
 
               <WorkspaceMembers
-                key={workspace.id}
+                key={`members-${workspace.id}`}
                 workspaceId={workspace.id}
                 currentRole={workspace.role}
               />
@@ -389,13 +487,12 @@ function WorkspaceDetailsPage() {
             </div>
 
           </>
+
         )}
 
       </main>
 
     </div>
+
   );
 }
-
-
-export default WorkspaceDetailsPage;
