@@ -1,9 +1,22 @@
 from fastapi import APIRouter, Depends, HTTPException, status
+
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+
+from app.models.user import User
+
+from app.models.project_member import (
+    ProjectMember,
+    ProjectRole,
+)
+
+from app.models.workspace_member import (
+    WorkspaceMember,
+    WorkspaceRole,
+)
 
 from app.core.project_permissions import (
     ProjectAccess,
@@ -12,22 +25,14 @@ from app.core.project_permissions import (
     require_project_admin,
 )
 
-from app.models.user import User
-
-from app.models.workspace_member import (
-    WorkspaceMember,
-    WorkspaceRole,
-)
-
-from app.models.project_member import (
-    ProjectMember,
-    ProjectRole,
-)
-
 from app.schemas.project_member import (
     ProjectMemberCreate,
     ProjectMemberUpdate,
     ProjectMemberResponse,
+)
+
+from app.services.task_assignment_service import (
+    unassign_project_tasks,
 )
 
 
@@ -60,15 +65,17 @@ def find_project_member(
 ) -> ProjectMember:
 
     membership = db.scalar(
-        select(ProjectMember).where(
+        select(ProjectMember)
+        .where(
             ProjectMember.project_id == project_id,
             ProjectMember.user_id == user_id,
         )
     )
 
     if membership is None:
+
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
+            status_code=404,
             detail="Project member not found",
         )
 
@@ -84,7 +91,7 @@ def list_project_members(
     db: Session = Depends(get_db),
 ):
 
-    members = db.execute(
+    rows = db.execute(
         select(ProjectMember, User)
         .join(
             User,
@@ -92,7 +99,7 @@ def list_project_members(
         )
         .join(
             WorkspaceMember,
-            WorkspaceMember.user_id == ProjectMember.user_id,
+            WorkspaceMember.user_id == User.id,
         )
         .where(
             ProjectMember.project_id == access.project.id,
@@ -107,7 +114,7 @@ def list_project_members(
 
     return [
         build_member_response(membership, user)
-        for membership, user in members
+        for membership, user in rows
     ]
 
 
@@ -126,8 +133,9 @@ def add_project_member(
         member_data.role == "manager"
         and not access.is_workspace_admin
     ):
+
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
+            status_code=403,
             detail="Only workspace administrators can assign project managers",
         )
 
@@ -139,8 +147,9 @@ def add_project_member(
     )
 
     if user is None:
+
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
+            status_code=404,
             detail="Active user not found",
         )
 
@@ -155,8 +164,9 @@ def add_project_member(
     )
 
     if workspace_membership is None:
+
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
+            status_code=400,
             detail="User must be a workspace member first",
         )
 
@@ -164,8 +174,9 @@ def add_project_member(
         WorkspaceRole.OWNER,
         WorkspaceRole.ADMIN,
     ):
+
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
+            status_code=400,
             detail="Workspace owners and administrators already have project access",
         )
 
@@ -177,8 +188,9 @@ def add_project_member(
     )
 
     if existing_membership is not None:
+
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
+            status_code=409,
             detail="User is already a project member",
         )
 
@@ -198,7 +210,7 @@ def add_project_member(
         db.rollback()
 
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
+            status_code=409,
             detail="Unable to add project member due to a membership conflict",
         )
 
@@ -207,13 +219,16 @@ def add_project_member(
         db.rollback()
 
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            status_code=500,
             detail="Unable to add project member",
         )
 
     db.refresh(membership)
 
-    return build_member_response(membership, user)
+    return build_member_response(
+        membership,
+        user,
+    )
 
 
 @router.patch(
@@ -244,16 +259,18 @@ def update_project_member(
     )
 
     if workspace_membership is None:
+
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
+            status_code=404,
             detail="Workspace member not found",
         )
 
     user = db.get(User, user_id)
 
     if user is None:
+
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
+            status_code=404,
             detail="User not found",
         )
 
@@ -268,13 +285,16 @@ def update_project_member(
         db.rollback()
 
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            status_code=500,
             detail="Unable to update project member",
         )
 
     db.refresh(membership)
 
-    return build_member_response(membership, user)
+    return build_member_response(
+        membership,
+        user,
+    )
 
 
 @router.delete("/{user_id}")
@@ -294,12 +314,40 @@ def remove_project_member(
         membership.role == ProjectRole.MANAGER
         and not access.is_workspace_admin
     ):
+
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
+            status_code=403,
             detail="Only workspace administrators can remove project managers",
         )
 
     try:
+
+        workspace_membership = db.scalar(
+            select(WorkspaceMember)
+            .where(
+                WorkspaceMember.workspace_id
+                == access.project.workspace_id,
+                WorkspaceMember.user_id == user_id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+
+        retains_project_access = (
+            workspace_membership is not None
+            and workspace_membership.role in (
+                WorkspaceRole.OWNER,
+                WorkspaceRole.ADMIN,
+            )
+        )
+
+        if not retains_project_access:
+
+            unassign_project_tasks(
+                db,
+                access.project.id,
+                user_id,
+            )
 
         db.delete(membership)
         db.commit()
@@ -309,7 +357,7 @@ def remove_project_member(
         db.rollback()
 
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            status_code=500,
             detail="Unable to remove project member",
         )
 

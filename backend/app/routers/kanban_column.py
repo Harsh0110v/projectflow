@@ -1,10 +1,12 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.kanban_column import KanbanColumn
+from app.models.task import Task
 
 from app.core.project_permissions import (
     ProjectAccess,
@@ -73,9 +75,7 @@ def prepare_columns(
     response_model=list[KanbanColumnResponse],
 )
 def list_columns(
-    access: ProjectAccess = Depends(
-        get_project_access
-    ),
+    access: ProjectAccess = Depends(get_project_access),
     db: Session = Depends(get_db),
 ):
 
@@ -92,9 +92,7 @@ def list_columns(
 )
 def create_column(
     column_data: KanbanColumnCreate,
-    access: ProjectAccess = Depends(
-        get_project_access
-    ),
+    access: ProjectAccess = Depends(get_project_access),
     db: Session = Depends(get_db),
 ):
 
@@ -187,9 +185,7 @@ def create_column(
 )
 def reorder_columns(
     reorder_data: KanbanColumnReorder,
-    access: ProjectAccess = Depends(
-        get_project_access
-    ),
+    access: ProjectAccess = Depends(get_project_access),
     db: Session = Depends(get_db),
 ):
 
@@ -285,9 +281,7 @@ def reorder_columns(
 def rename_column(
     column_id: int,
     column_data: KanbanColumnUpdate,
-    access: ProjectAccess = Depends(
-        get_project_access
-    ),
+    access: ProjectAccess = Depends(get_project_access),
     db: Session = Depends(get_db),
 ):
 
@@ -358,9 +352,7 @@ def rename_column(
 @router.delete("/{column_id}")
 def delete_column(
     column_id: int,
-    access: ProjectAccess = Depends(
-        get_project_access
-    ),
+    access: ProjectAccess = Depends(get_project_access),
     db: Session = Depends(get_db),
 ):
 
@@ -383,8 +375,24 @@ def delete_column(
                 detail="Default columns cannot be deleted",
             )
 
-        # Task-based deletion protection will be
-        # added when the tasks table is implemented.
+        existing_task_id = db.scalar(
+            select(Task.id)
+            .where(
+                Task.column_id == column_id
+            )
+            .limit(1)
+            .with_for_update()
+        )
+
+        if existing_task_id is not None:
+
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "This column contains tasks. "
+                    "Move or delete its tasks first."
+                ),
+            )
 
         remaining_columns = [
             column
@@ -404,6 +412,15 @@ def delete_column(
 
         db.rollback()
         raise
+
+    except IntegrityError:
+
+        db.rollback()
+
+        raise HTTPException(
+            status_code=409,
+            detail="Column cannot be deleted because it has dependent records",
+        )
 
     except SQLAlchemyError:
 

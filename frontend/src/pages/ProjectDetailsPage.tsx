@@ -608,13 +608,12 @@ export default function ProjectDetailsPage() {
             </section>
 
             <div className="mt-6">
-
-              <KanbanBoard
-                key={`kanban-${project.id}`}
+                <KanbanBoard
+                 key={`kanban-${project.id}`}
                 workspaceId={workspaceNumber}
                 projectId={projectNumber}
-              />
-
+                currentRole={project.role}
+               />
             </div>
 
             <div className="mt-6">

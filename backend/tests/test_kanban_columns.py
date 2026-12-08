@@ -1,4 +1,4 @@
-from uuid import uuid4
+﻿from uuid import uuid4
 
 import pytest
 
@@ -664,4 +664,3 @@ def test_cross_project_column_access(kanban_setup):
         and column["name"] == "External Column"
         for column in response.json()
     )
-    

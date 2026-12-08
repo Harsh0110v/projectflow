@@ -1,7 +1,6 @@
 import logging
 
 from fastapi import FastAPI, HTTPException
-
 from fastapi.middleware.cors import CORSMiddleware
 
 from sqlalchemy import text
@@ -16,6 +15,7 @@ from app.routers import (
     project,
     project_member,
     kanban_column,
+    task,
 )
 
 
@@ -53,16 +53,12 @@ app.add_middleware(
 
 
 app.include_router(auth.router)
-
 app.include_router(workspace.router)
-
 app.include_router(workspace_member.router)
-
 app.include_router(project.router)
-
 app.include_router(project_member.router)
-
 app.include_router(kanban_column.router)
+app.include_router(task.router)
 
 
 @app.get("/")

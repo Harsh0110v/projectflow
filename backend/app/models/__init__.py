@@ -16,6 +16,11 @@ from app.models.project_member import (
 
 from app.models.kanban_column import KanbanColumn
 
+from app.models.task import (
+    Task,
+    TaskPriority,
+)
+
 
 __all__ = [
     "User",
@@ -26,4 +31,6 @@ __all__ = [
     "ProjectMember",
     "ProjectRole",
     "KanbanColumn",
+    "Task",
+    "TaskPriority",
 ]
