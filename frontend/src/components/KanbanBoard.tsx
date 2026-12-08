@@ -1,7 +1,24 @@
 ﻿import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { sortTasks } from "../utils/taskSorting";
+
+import {
+    DndContext,
+    DragOverlay,
+    PointerSensor,
+    KeyboardSensor,
+    useSensor,
+    useSensors,
+    closestCenter,
+} from "@dnd-kit/core";
+
+import type {
+    DragStartEvent,
+    DragEndEvent,
+} from "@dnd-kit/core";
+
 import KanbanColumn from "./KanbanColumn";
+import DroppableColumn from "./DroppableColumn";
+import TaskCard from "./TaskCard";
 import TaskForm from "./TaskForm";
 
 import { useAuth } from "../context/useAuth";
@@ -10,16 +27,16 @@ import {
     getColumns,
     createColumn,
     renameColumn,
-    reorderColumns,
     deleteColumn,
+    reorderColumns,
 } from "../services/kanbanService";
 
 import {
     getTasks,
-    getTaskAssignees,
     createTask,
     updateTask,
     deleteTask,
+    getTaskAssignees,
 } from "../services/taskService";
 
 import {
@@ -28,9 +45,15 @@ import {
     getAssignableUsers,
 } from "../utils/taskPermissions";
 
+import { sortTasks } from "../utils/taskSorting";
+
+import { moveTaskToColumn } from "../utils/taskMovement";
+
 import type {
-    KanbanColumn as KanbanColumnType,
+    KanbanColumn as Column,
 } from "../types/kanban";
+
+import type { ProjectRole } from "../types/project";
 
 import type {
     Task,
@@ -38,53 +61,46 @@ import type {
     TaskAssignee,
 } from "../types/task";
 
-import type {
-    ProjectRole,
-} from "../types/project";
-
 
 interface KanbanBoardProps {
 
     workspaceId: number;
-
     projectId: number;
-
     currentRole: ProjectRole;
 
 }
 
 
 export default function KanbanBoard({
+
     workspaceId,
     projectId,
     currentRole,
+
 }: KanbanBoardProps) {
 
     const { token, user } = useAuth();
 
-    const [columns, setColumns] = useState<
-        KanbanColumnType[]
-    >([]);
+    const [columns, setColumns] = useState<Column[]>([]);
 
     const [tasks, setTasks] = useState<Task[]>([]);
 
-    const [assignees, setAssignees] = useState<
-        TaskAssignee[]
-    >([]);
+    const [assignees, setAssignees] = useState<TaskAssignee[]>([]);
 
     const [columnName, setColumnName] = useState("");
 
-    const [showColumnForm, setShowColumnForm] =
-        useState(false);
+    const [showColumnForm, setShowColumnForm] = useState(false);
 
-    const [showTaskForm, setShowTaskForm] =
-        useState(false);
+    const [showTaskForm, setShowTaskForm] = useState(false);
 
     const [selectedColumnId, setSelectedColumnId] =
         useState<number | null>(null);
 
     const [editingTask, setEditingTask] =
         useState<Task | undefined>(undefined);
+
+    const [activeTask, setActiveTask] =
+        useState<Task | null>(null);
 
     const [isLoading, setIsLoading] = useState(true);
 
@@ -97,22 +113,43 @@ export default function KanbanBoard({
     const [success, setSuccess] = useState("");
 
 
+    const sensors = useSensors(
+
+        useSensor(PointerSensor, {
+
+            activationConstraint: {
+                distance: 8,
+            },
+
+        }),
+
+        useSensor(KeyboardSensor),
+
+    );
+
+
     useEffect(() => {
 
         if (!token) {
+
             return;
+
         }
 
         let cancelled = false;
 
         async function loadBoard() {
 
+            setIsLoading(true);
+
+            setError("");
+
             try {
 
                 const [
-                    columnData,
-                    taskData,
-                    assigneeData,
+                    projectColumns,
+                    projectTasks,
+                    projectAssignees,
                 ] = await Promise.all([
 
                     getColumns(
@@ -137,11 +174,11 @@ export default function KanbanBoard({
 
                 if (!cancelled) {
 
-                    setColumns(columnData);
+                    setColumns(projectColumns);
 
-                    setTasks(taskData);
+                    setTasks(projectTasks);
 
-                    setAssignees(assigneeData);
+                    setAssignees(projectAssignees);
 
                 }
 
@@ -160,7 +197,9 @@ export default function KanbanBoard({
             } finally {
 
                 if (!cancelled) {
+
                     setIsLoading(false);
+
                 }
 
             }
@@ -170,7 +209,9 @@ export default function KanbanBoard({
         void loadBoard();
 
         return () => {
+
             cancelled = true;
+
         };
 
     }, [workspaceId, projectId, token]);
@@ -185,15 +226,12 @@ export default function KanbanBoard({
     }
 
 
-    function showError(
-        error: unknown,
-        fallback: string,
-    ) {
+    function showError(error: unknown) {
 
         setActionError(
             error instanceof Error
                 ? error.message
-                : fallback
+                : "Something went wrong."
         );
 
     }
@@ -202,36 +240,40 @@ export default function KanbanBoard({
     async function refreshColumns() {
 
         if (!token) {
+
             return;
+
         }
 
-        const data = await getColumns(
+        const updatedColumns = await getColumns(
             workspaceId,
             projectId,
             token,
         );
 
-        setColumns(data);
+        setColumns(updatedColumns);
 
     }
 
 
-    async function handleCreateColumn(
-        event: FormEvent<HTMLFormElement>,
-    ) {
+    async function handleCreateColumn(event: FormEvent) {
 
         event.preventDefault();
 
         if (!token || isBusy) {
+
             return;
+
         }
 
         clearMessages();
 
-        if (columnName.trim().length < 2) {
+        const name = columnName.trim();
+
+        if (name.length < 2) {
 
             setActionError(
-                "Column name must contain at least 2 characters."
+                "Column name must contain at least two characters."
             );
 
             return;
@@ -245,24 +287,21 @@ export default function KanbanBoard({
             await createColumn(
                 workspaceId,
                 projectId,
-                { name: columnName.trim() },
+                { name },
                 token,
             );
+
+            await refreshColumns();
 
             setColumnName("");
 
             setShowColumnForm(false);
 
-            await refreshColumns();
-
             setSuccess("Column created successfully.");
 
         } catch (error) {
 
-            showError(
-                error,
-                "Unable to create column.",
-            );
+            showError(error);
 
         } finally {
 
@@ -276,10 +315,12 @@ export default function KanbanBoard({
     async function handleRenameColumn(
         columnId: number,
         name: string,
-    ): Promise<boolean> {
+    ) {
 
         if (!token || isBusy) {
-            return false;
+
+            return;
+
         }
 
         clearMessages();
@@ -288,7 +329,7 @@ export default function KanbanBoard({
 
         try {
 
-            const updated = await renameColumn(
+            const updatedColumn = await renameColumn(
                 workspaceId,
                 projectId,
                 columnId,
@@ -296,26 +337,23 @@ export default function KanbanBoard({
                 token,
             );
 
-            setColumns((previous) =>
-                previous.map((column) =>
-                    column.id === columnId
-                        ? updated
+            setColumns((currentColumns) =>
+
+                currentColumns.map((column) =>
+
+                    column.id === updatedColumn.id
+                        ? updatedColumn
                         : column
+
                 )
+
             );
 
             setSuccess("Column renamed successfully.");
 
-            return true;
-
         } catch (error) {
 
-            showError(
-                error,
-                "Unable to rename column.",
-            );
-
-            return false;
+            showError(error);
 
         } finally {
 
@@ -326,12 +364,12 @@ export default function KanbanBoard({
     }
 
 
-    async function handleDeleteColumn(
-        columnId: number,
-    ) {
+    async function handleDeleteColumn(columnId: number) {
 
         if (!token || isBusy) {
+
             return;
+
         }
 
         const column = columns.find(
@@ -339,27 +377,27 @@ export default function KanbanBoard({
         );
 
         if (!column || column.is_default) {
+
             return;
+
         }
 
         clearMessages();
 
-        if (tasks.some(
-            (task) => task.column_id === columnId
-        )) {
+        if (tasks.some((task) => task.column_id === columnId)) {
 
             setActionError(
-                "Move or delete the tasks in this column first."
+                "Move or delete all tasks before deleting this column."
             );
 
             return;
 
         }
 
-        if (!window.confirm(
-            `Delete "${column.name}"?`
-        )) {
+        if (!window.confirm(`Delete "${column.name}"?`)) {
+
             return;
+
         }
 
         setIsBusy(true);
@@ -373,20 +411,19 @@ export default function KanbanBoard({
                 token,
             );
 
-            if (selectedColumnId === columnId) {
-                closeTaskForm();
-            }
-
             await refreshColumns();
+
+            if (selectedColumnId === columnId) {
+
+                closeTaskForm();
+
+            }
 
             setSuccess("Column deleted successfully.");
 
         } catch (error) {
 
-            showError(
-                error,
-                "Unable to delete column.",
-            );
+            showError(error);
 
         } finally {
 
@@ -403,36 +440,43 @@ export default function KanbanBoard({
     ) {
 
         if (!token || isBusy) {
+
             return;
+
         }
 
         const index = columns.findIndex(
             (column) => column.id === columnId
         );
 
-        if (index < 0 || columns[index].is_default) {
+        if (index === -1 || columns[index].is_default) {
+
             return;
+
         }
 
-        const targetIndex = direction === "left"
-            ? index - 1
-            : index + 1;
+        const targetIndex =
+            direction === "left"
+                ? index - 1
+                : index + 1;
 
         if (
             targetIndex < 1 ||
             targetIndex >= columns.length - 1
         ) {
+
             return;
+
         }
 
-        const reordered = [...columns];
+        const updatedColumns = [...columns];
 
         [
-            reordered[index],
-            reordered[targetIndex],
+            updatedColumns[index],
+            updatedColumns[targetIndex],
         ] = [
-            reordered[targetIndex],
-            reordered[index],
+            updatedColumns[targetIndex],
+            updatedColumns[index],
         ];
 
         clearMessages();
@@ -441,27 +485,24 @@ export default function KanbanBoard({
 
         try {
 
-            const updated = await reorderColumns(
+            await reorderColumns(
                 workspaceId,
                 projectId,
                 {
-                    column_ids: reordered.map(
+                    column_ids: updatedColumns.map(
                         (column) => column.id
                     ),
                 },
                 token,
             );
 
-            setColumns(updated);
+            await refreshColumns();
 
             setSuccess("Column order updated.");
 
         } catch (error) {
 
-            showError(
-                error,
-                "Unable to reorder columns.",
-            );
+            showError(error);
 
         } finally {
 
@@ -472,12 +513,12 @@ export default function KanbanBoard({
     }
 
 
-    async function openCreateTask(
-        columnId: number,
-    ) {
+    async function openCreateTask(columnId: number) {
 
         if (!token || isBusy) {
+
             return;
+
         }
 
         clearMessages();
@@ -486,13 +527,13 @@ export default function KanbanBoard({
 
         try {
 
-            const users = await getTaskAssignees(
+            const updatedAssignees = await getTaskAssignees(
                 workspaceId,
                 projectId,
                 token,
             );
 
-            setAssignees(users);
+            setAssignees(updatedAssignees);
 
             setEditingTask(undefined);
 
@@ -504,10 +545,7 @@ export default function KanbanBoard({
 
         } catch (error) {
 
-            showError(
-                error,
-                "Unable to load task assignees.",
-            );
+            showError(error);
 
         } finally {
 
@@ -520,17 +558,16 @@ export default function KanbanBoard({
 
     async function openEditTask(task: Task) {
 
-        if (
-            !token ||
-            !user ||
-            isBusy ||
-            !canEditTask(
-                currentRole,
-                user.id,
-                task,
-            )
-        ) {
+        if (!token || !user || isBusy) {
+
             return;
+
+        }
+
+        if (!canEditTask(currentRole, user.id, task)) {
+
+            return;
+
         }
 
         clearMessages();
@@ -539,13 +576,13 @@ export default function KanbanBoard({
 
         try {
 
-            const users = await getTaskAssignees(
+            const updatedAssignees = await getTaskAssignees(
                 workspaceId,
                 projectId,
                 token,
             );
 
-            setAssignees(users);
+            setAssignees(updatedAssignees);
 
             setEditingTask(task);
 
@@ -557,10 +594,7 @@ export default function KanbanBoard({
 
         } catch (error) {
 
-            showError(
-                error,
-                "Unable to load task assignees.",
-            );
+            showError(error);
 
         } finally {
 
@@ -586,8 +620,10 @@ export default function KanbanBoard({
         data: TaskCreate,
     ): Promise<boolean> {
 
-        if (!token || !user || isBusy) {
+        if (!token || isBusy) {
+
             return false;
+
         }
 
         clearMessages();
@@ -598,7 +634,7 @@ export default function KanbanBoard({
 
             if (editingTask) {
 
-                const updated = await updateTask(
+                const updatedTask = await updateTask(
                     workspaceId,
                     projectId,
                     editingTask.id,
@@ -606,28 +642,35 @@ export default function KanbanBoard({
                     token,
                 );
 
-                setTasks((previous) =>
-                    previous.map((task) =>
-                        task.id === updated.id
-                            ? updated
+                setTasks((currentTasks) =>
+
+                    currentTasks.map((task) =>
+
+                        task.id === updatedTask.id
+                            ? updatedTask
                             : task
+
                     )
+
                 );
 
                 setSuccess("Task updated successfully.");
 
             } else {
 
-                const created = await createTask(
+                const newTask = await createTask(
                     workspaceId,
                     projectId,
                     data,
                     token,
                 );
 
-                setTasks((previous) => [
-                    created,
-                    ...previous,
+                setTasks((currentTasks) => [
+
+                    newTask,
+
+                    ...currentTasks,
+
                 ]);
 
                 setSuccess("Task created successfully.");
@@ -640,10 +683,7 @@ export default function KanbanBoard({
 
         } catch (error) {
 
-            showError(
-                error,
-                "Unable to save task.",
-            );
+            showError(error);
 
             return false;
 
@@ -663,13 +703,15 @@ export default function KanbanBoard({
             isBusy ||
             !canDeleteTask(currentRole)
         ) {
+
             return;
+
         }
 
-        if (!window.confirm(
-            `Delete "${task.title}"? This cannot be undone.`
-        )) {
+        if (!window.confirm(`Delete "${task.title}"?`)) {
+
             return;
+
         }
 
         clearMessages();
@@ -685,24 +727,168 @@ export default function KanbanBoard({
                 token,
             );
 
-            setTasks((previous) =>
-                previous.filter(
+            setTasks((currentTasks) =>
+
+                currentTasks.filter(
                     (item) => item.id !== task.id
                 )
+
             );
 
             if (editingTask?.id === task.id) {
+
                 closeTaskForm();
+
             }
 
             setSuccess("Task deleted successfully.");
 
         } catch (error) {
 
-            showError(
-                error,
-                "Unable to delete task.",
+            showError(error);
+
+        } finally {
+
+            setIsBusy(false);
+
+        }
+
+    }
+
+
+    function handleDragStart(event: DragStartEvent) {
+
+        if (!user || isBusy) {
+
+            return;
+
+        }
+
+        const taskId = event.active.data.current?.taskId;
+
+        const task = tasks.find(
+            (item) => item.id === taskId
+        );
+
+        if (
+            task &&
+            canEditTask(currentRole, user.id, task)
+        ) {
+
+            setActiveTask(task);
+
+        }
+
+    }
+
+
+    function handleDragCancel() {
+
+        setActiveTask(null);
+
+    }
+
+
+    async function handleDragEnd(event: DragEndEvent) {
+
+        setActiveTask(null);
+
+        const { active, over } = event;
+
+        if (!over || !token || !user || isBusy) {
+
+            return;
+
+        }
+
+        const taskId = active.data.current?.taskId;
+
+        const columnId = over.data.current?.columnId;
+
+        if (
+            typeof taskId !== "number" ||
+            typeof columnId !== "number"
+        ) {
+
+            return;
+
+        }
+
+        const task = tasks.find(
+            (item) => item.id === taskId
+        );
+
+        const targetColumn = columns.find(
+            (column) => column.id === columnId
+        );
+
+        if (
+            !task ||
+            !targetColumn ||
+            task.column_id === columnId
+        ) {
+
+            return;
+
+        }
+
+        if (!canEditTask(currentRole, user.id, task)) {
+
+            return;
+
+        }
+
+        const previousTasks = tasks;
+
+        clearMessages();
+
+        setIsBusy(true);
+
+        setTasks(
+            moveTaskToColumn(
+                tasks,
+                taskId,
+                columnId,
+            )
+        );
+
+        try {
+
+            const updatedTask = await updateTask(
+                workspaceId,
+                projectId,
+                taskId,
+                {
+                    column_id: columnId,
+                },
+                token,
             );
+
+            setTasks((currentTasks) =>
+
+                currentTasks.map((item) =>
+
+                    item.id === updatedTask.id
+                        ? updatedTask
+                        : item
+
+                )
+
+            );
+
+            if (editingTask?.id === taskId) {
+
+                closeTaskForm();
+
+            }
+
+            setSuccess("Task moved successfully.");
+
+        } catch (error) {
+
+            setTasks(previousTasks);
+
+            showError(error);
 
         } finally {
 
@@ -714,7 +900,9 @@ export default function KanbanBoard({
 
 
     if (!user) {
+
         return null;
+
     }
 
 
@@ -727,13 +915,13 @@ export default function KanbanBoard({
 
     return (
 
-        <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-6">
+        <section className="rounded-xl border border-slate-200 bg-white p-6">
 
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
 
                 <div>
 
-                    <h2 className="text-xl font-semibold text-slate-900">
+                    <h2 className="text-xl font-semibold text-slate-800">
 
                         Kanban Board
 
@@ -741,7 +929,13 @@ export default function KanbanBoard({
 
                     <p className="mt-1 text-sm text-slate-500">
 
-                        {columns.length} columns Â· {tasks.length} tasks
+                        {columns.length} columns · {tasks.length} tasks
+
+                    </p>
+
+                    <p className="mt-1 text-xs text-slate-500">
+
+                        Drag tasks between columns. Tasks are automatically sorted by priority.
 
                     </p>
 
@@ -749,30 +943,31 @@ export default function KanbanBoard({
 
                 <button
                     type="button"
-                    disabled={isBusy || isLoading || !!error}
+                    disabled={isBusy || isLoading || Boolean(error)}
                     onClick={() => {
-
-                        closeTaskForm();
 
                         clearMessages();
 
-                        setShowColumnForm(
-                            !showColumnForm
-                        );
+                        closeTaskForm();
+
+                        setShowColumnForm(!showColumnForm);
 
                     }}
-                    className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                    className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
                 >
 
-                    + Add Column
+                    {showColumnForm
+                        ? "Cancel"
+                        : "+ Add Column"}
 
                 </button>
 
             </div>
 
+
             {isLoading && (
 
-                <p className="mt-6 text-sm text-slate-500">
+                <p className="text-sm text-slate-500">
 
                     Loading Kanban board...
 
@@ -780,84 +975,73 @@ export default function KanbanBoard({
 
             )}
 
+
             {error && (
 
-                <p className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-600">
+                <div className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">
 
                     {error}
 
-                </p>
+                </div>
 
             )}
+
 
             {actionError && (
 
-                <p className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-600">
+                <div className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">
 
                     {actionError}
 
-                </p>
+                </div>
 
             )}
+
 
             {success && (
 
-                <p className="mt-4 rounded-lg bg-green-50 p-3 text-sm text-green-700">
+                <div className="mb-4 rounded-lg bg-green-50 p-3 text-sm text-green-700">
 
                     {success}
 
-                </p>
+                </div>
 
             )}
+
 
             {showColumnForm && (
 
                 <form
                     onSubmit={handleCreateColumn}
-                    className="mt-4 rounded-lg border border-slate-200 p-4"
+                    className="mb-6 rounded-lg border border-slate-200 bg-slate-50 p-4"
                 >
 
-                    <label className="block text-sm font-medium text-slate-700">
+                    <label className="mb-2 block text-sm font-medium text-slate-700">
 
                         Column name
+
+                    </label>
+
+                    <div className="flex flex-wrap gap-3">
 
                         <input
                             value={columnName}
                             onChange={(event) =>
-                                setColumnName(
-                                    event.target.value
-                                )
+                                setColumnName(event.target.value)
                             }
                             maxLength={100}
-                            required
                             disabled={isBusy}
-                            className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                            placeholder="Enter column name"
+                            className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                         />
-
-                    </label>
-
-                    <div className="mt-3 flex gap-2">
 
                         <button
                             type="submit"
                             disabled={isBusy}
-                            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm text-white"
+                            className="rounded-lg bg-blue-600 px-4 py-2 text-sm text-white disabled:opacity-50"
                         >
 
                             Create Column
-
-                        </button>
-
-                        <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() =>
-                                setShowColumnForm(false)
-                            }
-                            className="rounded-lg bg-slate-100 px-4 py-2 text-sm"
-                        >
-
-                            Cancel
 
                         </button>
 
@@ -867,9 +1051,16 @@ export default function KanbanBoard({
 
             )}
 
+
             {showTaskForm && selectedColumnId !== null && (
 
-                <div className="mt-6">
+                <div className="mb-6 rounded-xl border border-slate-200 bg-slate-50 p-4">
+
+                    <h3 className="mb-4 font-semibold text-slate-800">
+
+                        {editingTask ? "Edit Task" : "Create Task"}
+
+                    </h3>
 
                     <TaskForm
                         key={
@@ -890,49 +1081,88 @@ export default function KanbanBoard({
 
             )}
 
+
             {!isLoading && !error && (
 
-                <div className="mt-6 flex items-start gap-4 overflow-x-auto pb-4">
+                <DndContext
+                    sensors={sensors}
+                    collisionDetection={closestCenter}
+                    onDragStart={handleDragStart}
+                    onDragEnd={handleDragEnd}
+                    onDragCancel={handleDragCancel}
+                >
 
-                    {columns.map((column, index) => (
+                    <div className="flex items-stretch gap-4 overflow-x-auto pb-4">
 
-                        <KanbanColumn
-                            key={column.id}
-                            column={column}
-                            tasks={sortTasks(
-                            tasks.filter(
-                                 (task) =>
-                                     task.column_id === column.id
-)
-                            )}
+                        {columns.map((column, index) => (
 
-                            assignees={assignees}
-                            currentRole={currentRole}
-                            currentUserId={user.id}
-                            isBusy={isBusy}
-                            canMoveLeft={
-                                !column.is_default &&
-                                index > 1
-                            }
-                            canMoveRight={
-                                !column.is_default &&
-                                index < columns.length - 2
-                            }
-                            onRename={handleRenameColumn}
-                            onDelete={handleDeleteColumn}
-                            onMove={handleMoveColumn}
-                            onAddTask={(columnId) =>
-                                void openCreateTask(columnId)
-                            }
-                            onEditTask={(task) =>
-                                void openEditTask(task)
-                            }
-                            onDeleteTask={handleDeleteTask}
-                        />
+                            <DroppableColumn
+                                key={column.id}
+                                columnId={column.id}
+                                disabled={isBusy}
+                            >
 
-                    ))}
+                                <KanbanColumn
+                                    column={column}
+                                    tasks={sortTasks(
+                                        tasks.filter(
+                                            (task) =>
+                                                task.column_id === column.id
+                                        )
+                                    )}
+                                    assignees={assignees}
+                                    currentRole={currentRole}
+                                    currentUserId={user.id}
+                                    isBusy={isBusy}
+                                    canMoveLeft={index > 1}
+                                    canMoveRight={
+                                        index < columns.length - 2
+                                    }
+                                    onRename={handleRenameColumn}
+                                    onDelete={handleDeleteColumn}
+                                    onMove={handleMoveColumn}
+                                    onAddTask={openCreateTask}
+                                    onEditTask={openEditTask}
+                                    onDeleteTask={handleDeleteTask}
+                                />
 
-                </div>
+                            </DroppableColumn>
+
+                        ))}
+
+                    </div>
+
+
+                    <DragOverlay dropAnimation={null}>
+
+                        {activeTask && (
+
+                            <div className="w-72 cursor-grabbing shadow-xl">
+
+                                <TaskCard
+                                    task={activeTask}
+                                    assignees={assignees}
+                                    isCompleted={
+                                        columns.some(
+                                            (column) =>
+                                                column.id === activeTask.column_id &&
+                                                column.is_completed
+                                        )
+                                    }
+                                    canEdit={false}
+                                    canDelete={false}
+                                    isBusy={true}
+                                    onEdit={() => {}}
+                                    onDelete={async () => {}}
+                                />
+
+                            </div>
+
+                        )}
+
+                    </DragOverlay>
+
+                </DndContext>
 
             )}
 
@@ -940,4 +1170,4 @@ export default function KanbanBoard({
 
     );
 
-}
+}   

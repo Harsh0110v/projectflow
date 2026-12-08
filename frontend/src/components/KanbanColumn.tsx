@@ -2,19 +2,11 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 
 import TaskCard from "./TaskCard";
+import DraggableTask from "./DraggableTask";
 
-import type {
-    KanbanColumn as KanbanColumnType,
-} from "../types/kanban";
-
-import type {
-    Task,
-    TaskAssignee,
-} from "../types/task";
-
-import type {
-    ProjectRole,
-} from "../types/project";
+import type { KanbanColumn as Column } from "../types/kanban";
+import type { ProjectRole } from "../types/project";
+import type { Task, TaskAssignee } from "../types/task";
 
 import {
     canEditTask,
@@ -24,26 +16,19 @@ import {
 
 interface KanbanColumnProps {
 
-    column: KanbanColumnType;
-
+    column: Column;
     tasks: Task[];
-
     assignees: TaskAssignee[];
-
     currentRole: ProjectRole;
-
     currentUserId: number;
-
     isBusy: boolean;
-
     canMoveLeft: boolean;
-
     canMoveRight: boolean;
 
     onRename: (
         columnId: number,
         name: string,
-    ) => Promise<boolean>;
+    ) => Promise<void>;
 
     onDelete: (
         columnId: number,
@@ -54,49 +39,17 @@ interface KanbanColumnProps {
         direction: "left" | "right",
     ) => Promise<void>;
 
-    onAddTask: (
-        columnId: number,
-    ) => void;
+    onAddTask: (columnId: number) => void;
 
-    onEditTask: (
-        task: Task,
-    ) => void;
+    onEditTask: (task: Task) => void;
 
-    onDeleteTask: (
-        task: Task,
-    ) => Promise<void>;
-
-}
-
-
-function getColumnColor(
-    column: KanbanColumnType,
-) {
-
-    if (column.is_completed) {
-        return "bg-green-500";
-    }
-
-    switch (column.name) {
-
-        case "To Do":
-            return "bg-slate-400";
-
-        case "In Progress":
-            return "bg-blue-500";
-
-        case "Review":
-            return "bg-amber-500";
-
-        default:
-            return "bg-purple-500";
-
-    }
+    onDeleteTask: (task: Task) => Promise<void>;
 
 }
 
 
 export default function KanbanColumn({
+
     column,
     tasks,
     assignees,
@@ -111,29 +64,26 @@ export default function KanbanColumn({
     onAddTask,
     onEditTask,
     onDeleteTask,
+
 }: KanbanColumnProps) {
 
-    const [isEditing, setIsEditing] = useState(false);
+    const [isRenaming, setIsRenaming] = useState(false);
 
     const [name, setName] = useState(column.name);
 
     const [error, setError] = useState("");
 
 
-    async function handleRename(
-        event: FormEvent<HTMLFormElement>,
-    ) {
+    async function handleRename(event: FormEvent) {
 
         event.preventDefault();
 
-        if (isBusy || column.is_default) {
-            return;
-        }
+        const trimmedName = name.trim();
 
-        if (name.trim().length < 2) {
+        if (trimmedName.length < 2) {
 
             setError(
-                "Column name must contain at least 2 characters."
+                "Column name must contain at least two characters."
             );
 
             return;
@@ -142,48 +92,45 @@ export default function KanbanColumn({
 
         setError("");
 
-        const renamed = await onRename(
-            column.id,
-            name.trim(),
-        );
+        await onRename(column.id, trimmedName);
 
-        if (renamed) {
-            setIsEditing(false);
-        }
+        setIsRenaming(false);
 
     }
 
 
-    function cancelEditing() {
+    function cancelRename() {
 
         setName(column.name);
 
         setError("");
 
-        setIsEditing(false);
+        setIsRenaming(false);
 
     }
 
 
     return (
 
-        <article className="w-72 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
+        <section
+            className={`flex min-h-[420px] w-80 shrink-0 flex-col rounded-xl border p-4 ${
+                column.is_completed
+                    ? "border-green-200 bg-green-50"
+                    : "border-slate-200 bg-slate-100"
+            }`}
+        >
 
-            <div
-                className={`h-1.5 ${getColumnColor(column)}`}
-            />
-
-            <div className="p-4">
+            <div className="mb-4">
 
                 <div className="flex items-center justify-between gap-2">
 
-                    <h3 className="break-all font-semibold text-slate-900">
+                    <h3 className="break-all font-semibold text-slate-800">
 
                         {column.name}
 
                     </h3>
 
-                    <span className="rounded-full bg-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700">
+                    <span className="rounded-full bg-white px-3 py-1 text-xs font-medium text-slate-600">
 
                         {tasks.length}
 
@@ -191,167 +138,174 @@ export default function KanbanColumn({
 
                 </div>
 
-                <p className="mt-1 text-xs text-slate-500">
+                {column.is_default && (
 
-                    {column.is_default
-                        ? "Default column"
-                        : "Custom column"}
+                    <p className="mt-1 text-xs text-slate-500">
 
-                </p>
+                        Default column
 
-                {!column.is_default && !isEditing && (
+                    </p>
 
-                    <div className="mt-3 flex flex-wrap gap-2">
+                )}
+
+            </div>
+
+
+            {!column.is_default && !isRenaming && (
+
+                <div className="mb-4 flex flex-wrap gap-2">
+
+                    <button
+                        type="button"
+                        disabled={isBusy || !canMoveLeft}
+                        onClick={() => onMove(column.id, "left")}
+                        className="rounded border bg-white px-2 py-1 text-xs disabled:opacity-40"
+                    >
+
+                        ←
+
+                    </button>
+
+                    <button
+                        type="button"
+                        disabled={isBusy || !canMoveRight}
+                        onClick={() => onMove(column.id, "right")}
+                        className="rounded border bg-white px-2 py-1 text-xs disabled:opacity-40"
+                    >
+
+                        →
+
+                    </button>
+
+                    <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => {
+
+                            setName(column.name);
+
+                            setIsRenaming(true);
+
+                        }}
+                        className="rounded border bg-white px-2 py-1 text-xs disabled:opacity-40"
+                    >
+
+                        Rename
+
+                    </button>
+
+                    <button
+                        type="button"
+                        disabled={isBusy || tasks.length > 0}
+                        onClick={() => onDelete(column.id)}
+                        className="rounded border border-red-200 bg-white px-2 py-1 text-xs text-red-600 disabled:opacity-40"
+                    >
+
+                        Delete
+
+                    </button>
+
+                </div>
+
+            )}
+
+
+            {isRenaming && (
+
+                <form
+                    onSubmit={handleRename}
+                    className="mb-4 space-y-2"
+                >
+
+                    <input
+                        value={name}
+                        onChange={(event) => setName(event.target.value)}
+                        maxLength={100}
+                        disabled={isBusy}
+                        className="w-full rounded border border-slate-300 bg-white p-2 text-sm"
+                    />
+
+                    {error && (
+
+                        <p className="text-xs text-red-600">
+
+                            {error}
+
+                        </p>
+
+                    )}
+
+                    <div className="flex gap-2">
 
                         <button
-                            type="button"
-                            disabled={isBusy || !canMoveLeft}
-                            onClick={() =>
-                                void onMove(column.id, "left")
-                            }
-                            className="rounded bg-white px-2 py-1 text-xs disabled:opacity-40"
+                            type="submit"
+                            disabled={isBusy}
+                            className="rounded bg-blue-600 px-3 py-1 text-xs text-white disabled:opacity-40"
                         >
 
-                            ←
-
-                        </button>
-
-                        <button
-                            type="button"
-                            disabled={isBusy || !canMoveRight}
-                            onClick={() =>
-                                void onMove(column.id, "right")
-                            }
-                            className="rounded bg-white px-2 py-1 text-xs disabled:opacity-40"
-                        >
-
-                            →
+                            Save
 
                         </button>
 
                         <button
                             type="button"
                             disabled={isBusy}
-                            onClick={() => {
-
-                                setName(column.name);
-
-                                setIsEditing(true);
-
-                            }}
-                            className="rounded bg-white px-2 py-1 text-xs text-slate-700"
+                            onClick={cancelRename}
+                            className="rounded border bg-white px-3 py-1 text-xs"
                         >
 
-                            Rename
-
-                        </button>
-
-                        <button
-                            type="button"
-                            disabled={isBusy || tasks.length > 0}
-                            title={
-                                tasks.length > 0
-                                    ? "Move or delete tasks first"
-                                    : "Delete column"
-                            }
-                            onClick={() =>
-                                void onDelete(column.id)
-                            }
-                            className="rounded bg-red-50 px-2 py-1 text-xs text-red-600 disabled:opacity-40"
-                        >
-
-                            Delete
+                            Cancel
 
                         </button>
 
                     </div>
 
+                </form>
+
+            )}
+
+
+            <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => onAddTask(column.id)}
+                className="mb-4 w-full rounded-lg border border-dashed border-slate-400 bg-white py-2 text-sm font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+            >
+
+                + Add Task
+
+            </button>
+
+
+            <div className="flex flex-1 flex-col gap-3">
+
+                {tasks.length === 0 && (
+
+                    <p className="rounded-lg border border-dashed border-slate-300 p-4 text-center text-sm text-slate-500">
+
+                        No tasks yet
+
+                    </p>
+
                 )}
 
-                {isEditing && (
 
-                    <form
-                        onSubmit={handleRename}
-                        className="mt-3 space-y-2"
+                {tasks.map((task) => (
+
+                    <DraggableTask
+                        key={task.id}
+                        taskId={task.id}
+                        disabled={
+                            isBusy ||
+                            !canEditTask(
+                                currentRole,
+                                currentUserId,
+                                task,
+                            )
+                        }
                     >
 
-                        <input
-                            value={name}
-                            onChange={(event) =>
-                                setName(event.target.value)
-                            }
-                            maxLength={100}
-                            required
-                            disabled={isBusy}
-                            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                        />
-
-                        {error && (
-
-                            <p className="text-xs text-red-600">
-
-                                {error}
-
-                            </p>
-
-                        )}
-
-                        <div className="flex gap-2">
-
-                            <button
-                                type="submit"
-                                disabled={isBusy}
-                                className="rounded bg-indigo-600 px-3 py-1.5 text-xs text-white"
-                            >
-
-                                Save
-
-                            </button>
-
-                            <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={cancelEditing}
-                                className="rounded bg-slate-200 px-3 py-1.5 text-xs"
-                            >
-
-                                Cancel
-
-                            </button>
-
-                        </div>
-
-                    </form>
-
-                )}
-
-                <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => onAddTask(column.id)}
-                    className="mt-4 w-full rounded-lg border border-dashed border-slate-300 py-2 text-sm font-medium text-slate-600 hover:bg-white disabled:opacity-50"
-                >
-
-                    + Add Task
-
-                </button>
-
-                <div className="mt-4 space-y-3">
-
-                    {tasks.length === 0 && (
-
-                        <div className="rounded-lg border border-dashed border-slate-200 p-6 text-center text-sm text-slate-400">
-
-                            No tasks yet
-
-                        </div>
-
-                    )}
-
-                    {tasks.map((task) => (
-
                         <TaskCard
-                            key={task.id}
                             task={task}
                             assignees={assignees}
                             isCompleted={column.is_completed}
@@ -360,21 +314,19 @@ export default function KanbanColumn({
                                 currentUserId,
                                 task,
                             )}
-                            canDelete={canDeleteTask(
-                                currentRole,
-                            )}
+                            canDelete={canDeleteTask(currentRole)}
                             isBusy={isBusy}
                             onEdit={onEditTask}
                             onDelete={onDeleteTask}
                         />
 
-                    ))}
+                    </DraggableTask>
 
-                </div>
+                ))}
 
             </div>
 
-        </article>
+        </section>
 
     );
 
