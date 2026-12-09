@@ -1,60 +1,121 @@
-import { Link, NavLink, useNavigate } from "react-router-dom";
+import { NavLink, useNavigate } from "react-router-dom";
+
 import { useAuth } from "../context/useAuth";
 
-function Navbar() {
-  const { user, logout } = useAuth();
-  const navigate = useNavigate();
 
-  function handleLogout() {
-    logout();
-    navigate("/login", { replace: true });
-  }
+const navigationLinks = [
 
-  function navLinkClass({ isActive }: { isActive: boolean }) {
-    return isActive
-      ? "font-semibold text-indigo-600"
-      : "text-slate-600 hover:text-indigo-600";
-  }
+    {
+        label: "Dashboard",
+        path: "/dashboard",
+    },
 
-  return (
-    <header className="border-b border-slate-200 bg-white">
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-4">
-        <Link
-          to="/dashboard"
-          className="text-2xl font-bold text-indigo-600"
-        >
-          ProjectFlow
-        </Link>
+    {
+        label: "Workspaces",
+        path: "/workspaces",
+    },
 
-        <nav className="flex flex-wrap items-center gap-6">
-          <NavLink to="/dashboard" className={navLinkClass}>
-            Dashboard
-          </NavLink>
+    {
+        label: "Calendar",
+        path: "/calendar",
+    },
 
-          <NavLink to="/workspaces" className={navLinkClass}>
-            Workspaces
-          </NavLink>
+    {
+        label: "Profile",
+        path: "/profile",
+    },
 
-          <NavLink to="/profile" className={navLinkClass}>
-            Profile
-          </NavLink>
-        </nav>
+];
 
-        <div className="flex items-center gap-4">
-          <span className="text-sm font-medium text-slate-700">
-            {user?.full_name}
-          </span>
 
-          <button
-            onClick={handleLogout}
-            className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
-          >
-            Logout
-          </button>
-        </div>
-      </div>
-    </header>
-  );
+export default function Navbar() {
+
+    const { user, logout } = useAuth();
+
+    const navigate = useNavigate();
+
+
+    function handleLogout() {
+
+        logout();
+
+        navigate("/login", {
+            replace: true,
+        });
+
+    }
+
+
+    return (
+
+        <header className="border-b border-slate-200 bg-white shadow-sm">
+
+            <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6 lg:px-8">
+
+                <div className="flex flex-wrap items-center gap-6">
+
+                    <NavLink
+                        to="/dashboard"
+                        className="text-xl font-bold text-blue-600"
+                    >
+
+                        ProjectFlow
+
+                    </NavLink>
+
+
+                    <nav className="flex flex-wrap items-center gap-2">
+
+                        {navigationLinks.map((link) => (
+
+                            <NavLink
+                                key={link.path}
+                                to={link.path}
+                                className={({ isActive }) =>
+                                    `rounded-lg px-3 py-2 text-sm font-medium ${
+                                        isActive
+                                            ? "bg-blue-50 text-blue-700"
+                                            : "text-slate-600 hover:bg-slate-100"
+                                    }`
+                                }
+                            >
+
+                                {link.label}
+
+                            </NavLink>
+
+                        ))}
+
+                    </nav>
+
+                </div>
+
+
+                <div className="flex items-center gap-4">
+
+                    <span className="text-sm font-medium text-slate-600">
+
+                        {user?.full_name}
+
+                    </span>
+
+
+                    <button
+                        type="button"
+                        onClick={handleLogout}
+                        className="rounded-lg bg-red-50 px-4 py-2 text-sm font-medium text-red-600 hover:bg-red-100"
+                    >
+
+                        Logout
+
+                    </button>
+
+                </div>
+
+            </div>
+
+        </header>
+
+    );
+
 }
-
-export default Navbar;

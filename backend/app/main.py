@@ -17,6 +17,7 @@ from app.routers import (
     kanban_column,
     task,
     dashboard,
+    calendar,
 )
 
 
@@ -67,6 +68,8 @@ app.include_router(kanban_column.router)
 app.include_router(task.router)
 
 app.include_router(dashboard.router)
+
+app.include_router(calendar.router)
 
 
 @app.get("/")
