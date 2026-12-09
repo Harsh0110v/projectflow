@@ -1,12 +1,12 @@
-import logging
+from fastapi import FastAPI, Depends, HTTPException
 
-from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from sqlalchemy import text
+from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.database import engine
+from app.database import get_db
 
 from app.routers import (
     auth,
@@ -16,56 +16,64 @@ from app.routers import (
     project_member,
     kanban_column,
     task,
+    dashboard,
 )
-
-
-logger = logging.getLogger(__name__)
 
 
 app = FastAPI(
     title="ProjectFlow API",
-    description="Backend API for ProjectFlow",
     version="0.1.0",
 )
 
 
-origins = [
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-]
-
-
 app.add_middleware(
+
     CORSMiddleware,
-    allow_origins=origins,
+
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
+
     allow_credentials=False,
+
     allow_methods=[
         "GET",
         "POST",
         "PATCH",
         "DELETE",
     ],
+
     allow_headers=[
         "Content-Type",
         "Authorization",
     ],
+
 )
 
 
 app.include_router(auth.router)
+
 app.include_router(workspace.router)
+
 app.include_router(workspace_member.router)
+
 app.include_router(project.router)
+
 app.include_router(project_member.router)
+
 app.include_router(kanban_column.router)
+
 app.include_router(task.router)
+
+app.include_router(dashboard.router)
 
 
 @app.get("/")
 def root():
 
     return {
-        "message": "Welcome to ProjectFlow API"
+        "message": "Welcome to ProjectFlow API",
     }
 
 
@@ -73,20 +81,18 @@ def root():
 def health_check():
 
     return {
-        "status": "ok"
+        "status": "ok",
     }
 
 
 @app.get("/health/database")
-def database_health_check():
+def database_health_check(
+    db: Session = Depends(get_db),
+):
 
     try:
 
-        with engine.connect() as connection:
-
-            connection.execute(
-                text("SELECT 1")
-            )
+        db.execute(text("SELECT 1"))
 
         return {
             "status": "ok",
@@ -94,10 +100,6 @@ def database_health_check():
         }
 
     except SQLAlchemyError:
-
-        logger.error(
-            "Database health check failed"
-        )
 
         raise HTTPException(
             status_code=503,
