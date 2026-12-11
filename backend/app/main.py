@@ -1,7 +1,9 @@
 from fastapi import FastAPI, HTTPException
+
 from fastapi.middleware.cors import CORSMiddleware
 
 from sqlalchemy import text
+
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.database import engine
@@ -17,6 +19,7 @@ from app.routers import (
     dashboard,
     calendar,
     activity,
+    ai_planner,
 )
 
 
@@ -56,34 +59,33 @@ app.include_router(task.router)
 app.include_router(dashboard.router)
 app.include_router(calendar.router)
 app.include_router(activity.router)
+app.include_router(ai_planner.router)
 
 
 @app.get("/")
 def root():
 
     return {
-        "message": "Welcome to ProjectFlow API",
+        "message": "Welcome to ProjectFlow API"
     }
 
 
 @app.get("/health")
-def health():
+def health_check():
 
     return {
-        "status": "ok",
+        "status": "ok"
     }
 
 
 @app.get("/health/database")
-def database_health():
+def database_health_check():
 
     try:
 
         with engine.connect() as connection:
 
-            connection.execute(
-                text("SELECT 1")
-            )
+            connection.execute(text("SELECT 1"))
 
         return {
             "status": "ok",
@@ -94,5 +96,5 @@ def database_health():
 
         raise HTTPException(
             status_code=503,
-            detail="Database connection failed",
-        )
+            detail="Database connection failed.",
+        ) from None

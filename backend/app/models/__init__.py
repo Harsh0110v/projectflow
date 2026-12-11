@@ -23,29 +23,24 @@ from app.models.task import (
 
 from app.models.activity_event import ActivityEvent
 
+from app.models.ai_task_proposal import (
+    AITaskProposal,
+    AIProposalStatus,
+)
+
 
 __all__ = [
-
     "User",
-
     "Workspace",
-
     "WorkspaceMember",
-
     "WorkspaceRole",
-
     "Project",
-
     "ProjectMember",
-
     "ProjectRole",
-
     "KanbanColumn",
-
     "Task",
-
     "TaskPriority",
-
     "ActivityEvent",
-
+    "AITaskProposal",
+    "AIProposalStatus",
 ]

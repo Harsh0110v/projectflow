@@ -23,6 +23,30 @@ ResponseModel = TypeVar(
 )
 
 
+def prepare_response_schema(schema: dict) -> dict:
+
+    def clean_schema(value):
+
+        if isinstance(value, dict):
+
+            return {
+                key: clean_schema(item)
+                for key, item in value.items()
+                if key != "additionalProperties"
+            }
+
+        if isinstance(value, list):
+
+            return [
+                clean_schema(item)
+                for item in value
+            ]
+
+        return value
+
+    return clean_schema(schema)
+
+
 def generate_structured_response(
     prompt: str,
     response_model: type[ResponseModel],
@@ -37,10 +61,14 @@ def generate_structured_response(
 
     model = get_ai_model()
 
+    response_schema = prepare_response_schema(
+        response_model.model_json_schema()
+    )
+
     config = types.GenerateContentConfig(
         system_instruction=system_instruction,
         response_mime_type="application/json",
-        response_schema=response_model,
+        response_schema=response_schema,
         temperature=0.2,
         max_output_tokens=4096,
     )
@@ -62,7 +90,7 @@ def generate_structured_response(
         if not response_text or not response_text.strip():
 
             raise AIEmptyResponseError(
-                "The AI provider returned an empty response."
+                "The AI returned an empty response."
             )
 
         try:
@@ -74,8 +102,7 @@ def generate_structured_response(
         except ValidationError:
 
             raise AIInvalidResponseError(
-                "The AI response did not match "
-                "the required structure."
+                "The AI returned an invalid structured response."
             ) from None
 
     finally:
