@@ -1,10 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+﻿from fastapi import APIRouter, Depends, HTTPException, status
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+
 from app.models.kanban_column import KanbanColumn
 from app.models.task import Task
 
@@ -27,6 +28,10 @@ from app.services.kanban_service import (
     normalize_column_positions,
 )
 
+from app.services.column_activity_service import (
+    record_column_activity,
+)
+
 
 router = APIRouter(
     prefix="/workspaces/{workspace_id}/projects/{project_id}/columns",
@@ -42,20 +47,24 @@ def get_column(
     for column in columns:
 
         if column.id == column_id:
+
             return column
 
     raise HTTPException(
         status_code=404,
-        detail="Kanban column not found",
+        detail="Column not found",
     )
 
 
 def prepare_columns(
     db: Session,
     project_id: int,
-) -> list[KanbanColumn]:
+):
 
-    project = lock_project(db, project_id)
+    project = lock_project(
+        db,
+        project_id,
+    )
 
     if project is None:
 
@@ -91,7 +100,7 @@ def list_columns(
     status_code=status.HTTP_201_CREATED,
 )
 def create_column(
-    column_data: KanbanColumnCreate,
+    data: KanbanColumnCreate,
     access: ProjectAccess = Depends(get_project_access),
     db: Session = Depends(get_db),
 ):
@@ -103,57 +112,59 @@ def create_column(
             access.project.id,
         )
 
-        for column in columns:
-
-            if (
-                column.name.casefold()
-                == column_data.name.casefold()
-            ):
-
-                raise HTTPException(
-                    status_code=409,
-                    detail="A column with this name already exists",
-                )
-
-        done_column = next(
-            (
-                column
-                for column in columns
-                if column.is_completed
-            ),
-            None,
-        )
-
-        if done_column is None:
+        if any(
+            column.name.casefold() == data.name.casefold()
+            for column in columns
+        ):
 
             raise HTTPException(
-                status_code=500,
-                detail="Default Done column is missing",
+                status_code=409,
+                detail="A column with this name already exists",
             )
 
-        new_column = KanbanColumn(
+        column = KanbanColumn(
             project_id=access.project.id,
-            name=column_data.name,
-            position=done_column.position,
+            name=data.name,
+            position=len(columns),
             is_default=False,
             is_completed=False,
         )
 
-        done_index = columns.index(done_column)
+        completed_index = next(
+            (
+                index
+                for index, existing_column in enumerate(columns)
+                if existing_column.is_completed
+            ),
+            len(columns),
+        )
 
         columns.insert(
-            done_index,
-            new_column,
+            completed_index,
+            column,
         )
 
         normalize_column_positions(columns)
 
-        db.add(new_column)
+        db.add(column)
+
+        db.flush()
+
+        record_column_activity(
+            db,
+            column=column,
+            workspace_id=access.project.workspace_id,
+            actor_id=access.user_id,
+            action="column_created",
+            description=f'Created column "{column.name}".',
+        )
+
         db.commit()
 
     except HTTPException:
 
         db.rollback()
+
         raise
 
     except IntegrityError:
@@ -171,12 +182,12 @@ def create_column(
 
         raise HTTPException(
             status_code=500,
-            detail="Unable to create Kanban column",
+            detail="Unable to create column",
         )
 
-    db.refresh(new_column)
+    db.refresh(column)
 
-    return new_column
+    return column
 
 
 @router.patch(
@@ -184,38 +195,44 @@ def create_column(
     response_model=list[KanbanColumnResponse],
 )
 def reorder_columns(
-    reorder_data: KanbanColumnReorder,
+    data: KanbanColumnReorder,
     access: ProjectAccess = Depends(get_project_access),
     db: Session = Depends(get_db),
 ):
-
-    project_id = access.project.id
 
     try:
 
         columns = prepare_columns(
             db,
-            project_id,
+            access.project.id,
         )
 
-        column_map = {
+        existing_ids = [
+            column.id
+            for column in columns
+        ]
+
+        if (
+            len(data.column_ids) != len(existing_ids)
+            or set(data.column_ids) != set(existing_ids)
+        ):
+
+            raise HTTPException(
+                status_code=422,
+                detail="All project column IDs must be provided",
+            )
+
+        column_lookup = {
             column.id: column
             for column in columns
         }
 
-        if set(reorder_data.column_ids) != set(column_map):
-
-            raise HTTPException(
-                status_code=422,
-                detail="All project column IDs must be provided exactly once",
-            )
-
-        reordered_columns = [
-            column_map[column_id]
-            for column_id in reorder_data.column_ids
+        ordered_columns = [
+            column_lookup[column_id]
+            for column_id in data.column_ids
         ]
 
-        original_default_ids = [
+        default_ids = [
             column.id
             for column in columns
             if column.is_default
@@ -223,40 +240,61 @@ def reorder_columns(
 
         reordered_default_ids = [
             column.id
-            for column in reordered_columns
+            for column in ordered_columns
             if column.is_default
         ]
 
-        if original_default_ids != reordered_default_ids:
+        if default_ids != reordered_default_ids:
 
             raise HTTPException(
                 status_code=422,
-                detail="The order of default columns cannot be changed",
+                detail="Default column order cannot be changed",
             )
 
-        if not reordered_columns[0].is_default:
+        if (
+            ordered_columns[0].id != default_ids[0]
+            or not ordered_columns[-1].is_completed
+        ):
 
             raise HTTPException(
                 status_code=422,
-                detail="To Do must remain the first column",
+                detail="To Do must remain first and Done must remain last",
             )
 
-        if not reordered_columns[-1].is_completed:
+        if existing_ids != data.column_ids:
 
-            raise HTTPException(
-                status_code=422,
-                detail="Done must remain the last column",
+            normalize_column_positions(
+                ordered_columns,
             )
 
-        normalize_column_positions(
-            reordered_columns
-        )
+            for position, column in enumerate(
+                ordered_columns,
+                start=1,
+            ):
+
+                if (
+                    not column.is_default
+                    and existing_ids[position - 1] != column.id
+                ):
+
+                    record_column_activity(
+                        db,
+                        column=column,
+                        workspace_id=access.project.workspace_id,
+                        actor_id=access.user_id,
+                        action="column_reordered",
+                        description=(
+                            f'Moved column "{column.name}" '
+                            f'to position {position}.'
+                        ),
+                    )
 
         db.commit()
 
     except HTTPException:
 
         db.rollback()
+
         raise
 
     except SQLAlchemyError:
@@ -265,12 +303,12 @@ def reorder_columns(
 
         raise HTTPException(
             status_code=500,
-            detail="Unable to reorder Kanban columns",
+            detail="Unable to reorder columns",
         )
 
     return get_project_columns(
         db,
-        project_id,
+        access.project.id,
     )
 
 
@@ -280,7 +318,7 @@ def reorder_columns(
 )
 def rename_column(
     column_id: int,
-    column_data: KanbanColumnUpdate,
+    data: KanbanColumnUpdate,
     access: ProjectAccess = Depends(get_project_access),
     db: Session = Depends(get_db),
 ):
@@ -292,38 +330,54 @@ def rename_column(
             access.project.id,
         )
 
-        target_column = get_column(
+        column = get_column(
             columns,
             column_id,
         )
 
-        if target_column.is_default:
+        if column.is_default:
 
             raise HTTPException(
                 status_code=403,
                 detail="Default columns cannot be renamed",
             )
 
-        for column in columns:
+        if any(
+            existing_column.id != column.id
+            and existing_column.name.casefold()
+            == data.name.casefold()
+            for existing_column in columns
+        ):
 
-            if (
-                column.id != column_id
-                and column.name.casefold()
-                == column_data.name.casefold()
-            ):
+            raise HTTPException(
+                status_code=409,
+                detail="A column with this name already exists",
+            )
 
-                raise HTTPException(
-                    status_code=409,
-                    detail="A column with this name already exists",
-                )
+        old_name = column.name
 
-        target_column.name = column_data.name
+        if old_name != data.name:
+
+            column.name = data.name
+
+            record_column_activity(
+                db,
+                column=column,
+                workspace_id=access.project.workspace_id,
+                actor_id=access.user_id,
+                action="column_renamed",
+                description=(
+                    f'Renamed column "{old_name}" '
+                    f'to "{column.name}".'
+                ),
+            )
 
         db.commit()
 
     except HTTPException:
 
         db.rollback()
+
         raise
 
     except IntegrityError:
@@ -341,12 +395,12 @@ def rename_column(
 
         raise HTTPException(
             status_code=500,
-            detail="Unable to rename Kanban column",
+            detail="Unable to rename column",
         )
 
-    db.refresh(target_column)
+    db.refresh(column)
 
-    return target_column
+    return column
 
 
 @router.delete("/{column_id}")
@@ -363,28 +417,26 @@ def delete_column(
             access.project.id,
         )
 
-        target_column = get_column(
+        column = get_column(
             columns,
             column_id,
         )
 
-        if target_column.is_default:
+        if column.is_default:
 
             raise HTTPException(
                 status_code=403,
                 detail="Default columns cannot be deleted",
             )
 
-        existing_task_id = db.scalar(
+        existing_task = db.scalar(
             select(Task.id)
-            .where(
-                Task.column_id == column_id
-            )
+            .where(Task.column_id == column_id)
             .limit(1)
             .with_for_update()
         )
 
-        if existing_task_id is not None:
+        if existing_task is not None:
 
             raise HTTPException(
                 status_code=409,
@@ -394,23 +446,27 @@ def delete_column(
                 ),
             )
 
-        remaining_columns = [
-            column
-            for column in columns
-            if column.id != column_id
-        ]
-
-        db.delete(target_column)
-
-        normalize_column_positions(
-            remaining_columns
+        record_column_activity(
+            db,
+            column=column,
+            workspace_id=access.project.workspace_id,
+            actor_id=access.user_id,
+            action="column_deleted",
+            description=f'Deleted column "{column.name}".',
         )
+
+        columns.remove(column)
+
+        db.delete(column)
+
+        normalize_column_positions(columns)
 
         db.commit()
 
     except HTTPException:
 
         db.rollback()
+
         raise
 
     except IntegrityError:
@@ -419,7 +475,7 @@ def delete_column(
 
         raise HTTPException(
             status_code=409,
-            detail="Column cannot be deleted because it has dependent records",
+            detail="Column contains dependent records",
         )
 
     except SQLAlchemyError:
@@ -428,9 +484,9 @@ def delete_column(
 
         raise HTTPException(
             status_code=500,
-            detail="Unable to delete Kanban column",
+            detail="Unable to delete column",
         )
 
     return {
-        "message": "Kanban column deleted successfully"
+        "message": "Column deleted successfully",
     }

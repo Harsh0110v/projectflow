@@ -33,8 +33,10 @@ from app.schemas.project import (
     ProjectWithRole,
 )
 
-from app.services.kanban_service import (
-    create_default_columns,
+from app.services.kanban_service import create_default_columns
+
+from app.services.project_activity_service import (
+    record_project_activity,
 )
 
 
@@ -47,12 +49,18 @@ router = APIRouter(
 def build_project_response(
     project: Project,
     role: str,
-) -> ProjectWithRole:
+):
 
     return ProjectWithRole(
-        **ProjectResponse.model_validate(
-            project
-        ).model_dump(),
+        id=project.id,
+        workspace_id=project.workspace_id,
+        name=project.name,
+        description=project.description,
+        created_by=project.created_by,
+        start_date=project.start_date,
+        deadline=project.deadline,
+        created_at=project.created_at,
+        updated_at=project.updated_at,
         role=role,
     )
 
@@ -64,35 +72,43 @@ def build_project_response(
 )
 def create_project(
     workspace_id: int,
-    project_data: ProjectCreate,
+    data: ProjectCreate,
     membership: WorkspaceMember = Depends(
-        require_workspace_admin
+        get_workspace_membership
     ),
     db: Session = Depends(get_db),
 ):
 
-    project = Project(
-        workspace_id=workspace_id,
-        name=project_data.name,
-        description=project_data.description,
-        created_by=membership.user_id,
-        start_date=project_data.start_date,
-        deadline=project_data.deadline,
-    )
+    require_workspace_admin(membership)
 
     try:
 
+        project = Project(
+            workspace_id=workspace_id,
+            name=data.name,
+            description=data.description,
+            created_by=membership.user_id,
+            start_date=data.start_date,
+            deadline=data.deadline,
+        )
+
         db.add(project)
 
-        # Generate the project ID before creating columns.
         db.flush()
 
         create_default_columns(
-            db=db,
-            project_id=project.id,
+            db,
+            project.id,
         )
 
-        # Save the project and its columns together.
+        record_project_activity(
+            db,
+            project=project,
+            actor_id=membership.user_id,
+            action="project_created",
+            description=f'Created project "{project.name}".',
+        )
+
         db.commit()
 
     except SQLAlchemyError:
@@ -124,12 +140,12 @@ def list_projects(
     db: Session = Depends(get_db),
 ):
 
-    if membership.role in (
+    if membership.role in [
         WorkspaceRole.OWNER,
         WorkspaceRole.ADMIN,
-    ):
+    ]:
 
-        projects = db.scalars(
+        statement = (
             select(Project)
             .where(
                 Project.workspace_id == workspace_id
@@ -138,7 +154,9 @@ def list_projects(
                 Project.created_at.desc(),
                 Project.id.desc(),
             )
-        ).all()
+        )
+
+        projects = db.scalars(statement).all()
 
         return [
             build_project_response(
@@ -148,8 +166,8 @@ def list_projects(
             for project in projects
         ]
 
-    results = db.execute(
-        select(Project, ProjectMember.role)
+    statement = (
+        select(Project, ProjectMember)
         .join(
             ProjectMember,
             ProjectMember.project_id == Project.id,
@@ -162,14 +180,16 @@ def list_projects(
             Project.created_at.desc(),
             Project.id.desc(),
         )
-    ).all()
+    )
+
+    rows = db.execute(statement).all()
 
     return [
         build_project_response(
             project,
-            role.value,
+            project_member.role.value,
         )
-        for project, role in results
+        for project, project_member in rows
     ]
 
 
@@ -177,10 +197,8 @@ def list_projects(
     "/{project_id}",
     response_model=ProjectWithRole,
 )
-def get_project(
-    access: ProjectAccess = Depends(
-        get_project_access
-    ),
+def read_project(
+    access: ProjectAccess = Depends(get_project_access),
 ):
 
     return build_project_response(
@@ -194,17 +212,17 @@ def get_project(
     response_model=ProjectWithRole,
 )
 def update_project(
-    project_data: ProjectUpdate,
-    access: ProjectAccess = Depends(
-        require_project_manager
-    ),
+    data: ProjectUpdate,
+    access: ProjectAccess = Depends(get_project_access),
     db: Session = Depends(get_db),
 ):
 
+    require_project_manager(access)
+
     project = access.project
 
-    updates = project_data.model_dump(
-        exclude_unset=True
+    updates = data.model_dump(
+        exclude_unset=True,
     )
 
     start_date = updates.get(
@@ -225,14 +243,42 @@ def update_project(
 
         raise HTTPException(
             status_code=422,
-            detail="Deadline cannot be earlier than start date.",
+            detail="Deadline cannot be before start date",
         )
 
-    for field, value in updates.items():
-
-        setattr(project, field, value)
+    changed_fields = [
+        field
+        for field, value in updates.items()
+        if getattr(project, field) != value
+    ]
 
     try:
+
+        for field, value in updates.items():
+
+            setattr(
+                project,
+                field,
+                value,
+            )
+
+        if changed_fields:
+
+            field_names = ", ".join(
+                field.replace("_", " ")
+                for field in changed_fields
+            )
+
+            record_project_activity(
+                db,
+                project=project,
+                actor_id=access.user_id,
+                action="project_updated",
+                description=(
+                    f'Updated project "{project.name}": '
+                    f'{field_names}.'
+                ),
+            )
 
         db.commit()
 
@@ -255,15 +301,16 @@ def update_project(
 
 @router.delete("/{project_id}")
 def delete_project(
-    access: ProjectAccess = Depends(
-        require_project_admin
-    ),
+    access: ProjectAccess = Depends(get_project_access),
     db: Session = Depends(get_db),
 ):
+
+    require_project_admin(access)
 
     try:
 
         db.delete(access.project)
+
         db.commit()
 
     except SQLAlchemyError:
@@ -276,5 +323,5 @@ def delete_project(
         )
 
     return {
-        "message": "Project deleted successfully"
+        "message": "Project deleted successfully",
     }

@@ -4,7 +4,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+
 from app.models.task import Task
+from app.models.kanban_column import KanbanColumn
 
 from app.core.project_permissions import (
     ProjectAccess,
@@ -34,6 +36,8 @@ from app.services.task_service import (
 
 from app.services.kanban_service import lock_project
 
+from app.services.task_activity_service import record_task_activity
+
 
 router = APIRouter(
     prefix="/workspaces/{workspace_id}/projects/{project_id}/tasks",
@@ -44,7 +48,7 @@ router = APIRouter(
 def lock_task_project(
     db: Session,
     project_id: int,
-) -> None:
+):
 
     project = lock_project(db, project_id)
 
@@ -102,55 +106,66 @@ def list_task_assignees(
     status_code=status.HTTP_201_CREATED,
 )
 def create_task(
-    task_data: TaskCreate,
+    data: TaskCreate,
     access: ProjectAccess = Depends(get_project_access),
     db: Session = Depends(get_db),
 ):
-
-    project_id = access.project.id
 
     try:
 
         lock_task_project(
             db,
-            project_id,
+            access.project.id,
         )
 
         require_task_assignment_permission(
             access,
-            task_data.assignee_id,
+            data.assignee_id,
         )
 
         validate_task_column(
             db,
-            project_id,
-            task_data.column_id,
+            access.project.id,
+            data.column_id,
         )
 
         validate_task_assignee(
             db,
             access.project.workspace_id,
-            project_id,
-            task_data.assignee_id,
+            access.project.id,
+            data.assignee_id,
         )
 
         task = Task(
-            project_id=project_id,
-            column_id=task_data.column_id,
-            title=task_data.title,
-            description=task_data.description,
-            assignee_id=task_data.assignee_id,
+            project_id=access.project.id,
+            column_id=data.column_id,
+            title=data.title,
+            description=data.description,
+            assignee_id=data.assignee_id,
             created_by=access.user_id,
-            priority=task_data.priority,
-            deadline=task_data.deadline,
+            priority=data.priority,
+            deadline=data.deadline,
         )
 
         db.add(task)
+
+        db.flush()
+
+        record_task_activity(
+            db,
+            task=task,
+            workspace_id=access.project.workspace_id,
+            actor_id=access.user_id,
+            action="task_created",
+            description=f'Created task "{task.title}".',
+        )
+
         db.commit()
 
     except HTTPException:
 
         db.rollback()
+
         raise
 
     except SQLAlchemyError:
@@ -171,7 +186,7 @@ def create_task(
     "/{task_id}",
     response_model=TaskResponse,
 )
-def retrieve_task(
+def read_task(
     task_id: int,
     access: ProjectAccess = Depends(get_project_access),
     db: Session = Depends(get_db),
@@ -190,23 +205,21 @@ def retrieve_task(
 )
 def update_task(
     task_id: int,
-    task_data: TaskUpdate,
+    data: TaskUpdate,
     access: ProjectAccess = Depends(get_project_access),
     db: Session = Depends(get_db),
 ):
-
-    project_id = access.project.id
 
     try:
 
         lock_task_project(
             db,
-            project_id,
+            access.project.id,
         )
 
         task = get_project_task(
             db,
-            project_id,
+            access.project.id,
             task_id,
             for_update=True,
         )
@@ -216,15 +229,22 @@ def update_task(
             task,
         )
 
-        updates = task_data.model_dump(
-            exclude_unset=True
+        updates = data.model_dump(
+            exclude_unset=True,
         )
+
+        old_column = db.get(
+            KanbanColumn,
+            task.column_id,
+        )
+
+        new_column = old_column
 
         if "column_id" in updates:
 
-            validate_task_column(
+            new_column = validate_task_column(
                 db,
-                project_id,
+                access.project.id,
                 updates["column_id"],
             )
 
@@ -238,19 +258,124 @@ def update_task(
             validate_task_assignee(
                 db,
                 access.project.workspace_id,
-                project_id,
+                access.project.id,
                 updates["assignee_id"],
             )
 
+        changed_fields = [
+            field
+            for field, value in updates.items()
+            if getattr(task, field) != value
+        ]
+
         for field, value in updates.items():
 
-            setattr(task, field, value)
+            setattr(
+                task,
+                field,
+                value,
+            )
+
+        if "column_id" in changed_fields:
+
+            old_column_name = (
+                old_column.name
+                if old_column is not None
+                else "Unknown"
+            )
+
+            new_column_name = (
+                new_column.name
+                if new_column is not None
+                else "Unknown"
+            )
+
+            action = "task_moved"
+
+            if (
+                new_column is not None
+                and new_column.is_completed
+            ):
+
+                action = "task_completed"
+
+            elif (
+                old_column is not None
+                and old_column.is_completed
+            ):
+
+                action = "task_reopened"
+
+            record_task_activity(
+                db,
+                task=task,
+                workspace_id=access.project.workspace_id,
+                actor_id=access.user_id,
+                action=action,
+                description=(
+                    f'Moved task "{task.title}" '
+                    f'from "{old_column_name}" '
+                    f'to "{new_column_name}".'
+                ),
+            )
+
+        if "assignee_id" in changed_fields:
+
+            action = (
+                "task_unassigned"
+                if task.assignee_id is None
+                else "task_assigned"
+            )
+
+            description = (
+                f'Removed assignee from "{task.title}".'
+                if task.assignee_id is None
+                else f'Changed assignee for "{task.title}".'
+            )
+
+            record_task_activity(
+                db,
+                task=task,
+                workspace_id=access.project.workspace_id,
+                actor_id=access.user_id,
+                action=action,
+                description=description,
+            )
+
+        other_changes = [
+            field
+            for field in changed_fields
+            if field not in [
+                "column_id",
+                "assignee_id",
+            ]
+        ]
+
+        if other_changes:
+
+            field_names = ", ".join(
+                field.replace("_", " ")
+                for field in other_changes
+            )
+
+            record_task_activity(
+                db,
+                task=task,
+                workspace_id=access.project.workspace_id,
+                actor_id=access.user_id,
+                action="task_updated",
+                description=(
+                    f'Updated task "{task.title}": '
+                    f'{field_names}.'
+                ),
+            )
 
         db.commit()
 
     except HTTPException:
 
         db.rollback()
+
         raise
 
     except SQLAlchemyError:
@@ -290,12 +415,23 @@ def delete_task(
             for_update=True,
         )
 
+        record_task_activity(
+            db,
+            task=task,
+            workspace_id=access.project.workspace_id,
+            actor_id=access.user_id,
+            action="task_deleted",
+            description=f'Deleted task "{task.title}".',
+        )
+
         db.delete(task)
+
         db.commit()
 
     except HTTPException:
 
         db.rollback()
+
         raise
 
     except SQLAlchemyError:
@@ -308,5 +444,5 @@ def delete_task(
         )
 
     return {
-        "message": "Task deleted successfully"
+        "message": "Task deleted successfully",
     }

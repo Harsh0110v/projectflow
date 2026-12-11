@@ -1,70 +1,95 @@
 from fastapi import APIRouter, Depends, HTTPException, status
+
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+
 from app.models.user import User
 from app.models.workspace import Workspace
+
 from app.models.workspace_member import (
     WorkspaceMember,
-    WorkspaceRole
+    WorkspaceRole,
 )
+
+from app.core.dependencies import get_current_user
+
+from app.core.workspace_permissions import (
+    get_workspace_membership,
+    require_workspace_admin,
+    require_workspace_owner,
+)
+
 from app.schemas.workspace import (
     WorkspaceCreate,
     WorkspaceUpdate,
     WorkspaceResponse,
-    WorkspaceListResponse
+    WorkspaceListResponse,
 )
-from app.core.dependencies import get_current_user
-from app.core.workspace_permissions import (
-    get_workspace_membership,
-    require_workspace_admin,
-    require_workspace_owner
+
+from app.services.workspace_activity_service import (
+    record_workspace_activity,
 )
 
 
 router = APIRouter(
     prefix="/workspaces",
-    tags=["Workspaces"]
+    tags=["Workspaces"],
 )
 
 
 @router.post(
     "",
     response_model=WorkspaceResponse,
-    status_code=status.HTTP_201_CREATED
+    status_code=status.HTTP_201_CREATED,
 )
 def create_workspace(
-    workspace_data: WorkspaceCreate,
+    data: WorkspaceCreate,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
-    workspace = Workspace(
-        name=workspace_data.name,
-        description=workspace_data.description,
-        owner_id=current_user.id
-    )
 
     try:
+
+        workspace = Workspace(
+            name=data.name,
+            description=data.description,
+            owner_id=current_user.id,
+        )
+
         db.add(workspace)
+
         db.flush()
 
         membership = WorkspaceMember(
             workspace_id=workspace.id,
             user_id=current_user.id,
-            role=WorkspaceRole.OWNER
+            role=WorkspaceRole.OWNER,
         )
 
         db.add(membership)
+
+        record_workspace_activity(
+            db,
+            workspace=workspace,
+            actor_id=current_user.id,
+            action="workspace_created",
+            description=(
+                f'Created workspace "{workspace.name}".'
+            ),
+        )
+
         db.commit()
 
     except SQLAlchemyError:
+
         db.rollback()
 
         raise HTTPException(
             status_code=500,
-            detail="Unable to create workspace"
+            detail="Unable to create workspace",
         )
 
     db.refresh(workspace)
@@ -74,108 +99,145 @@ def create_workspace(
 
 @router.get(
     "",
-    response_model=list[WorkspaceListResponse]
+    response_model=list[WorkspaceListResponse],
 )
-def get_workspaces(
+def list_workspaces(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
+
     statement = (
-        select(Workspace, WorkspaceMember.role)
+        select(Workspace, WorkspaceMember)
         .join(
             WorkspaceMember,
-            Workspace.id == WorkspaceMember.workspace_id
+            WorkspaceMember.workspace_id == Workspace.id,
         )
         .where(
             WorkspaceMember.user_id == current_user.id
         )
-        .order_by(Workspace.created_at.desc(), Workspace.id.desc())
+        .order_by(
+            Workspace.created_at.desc(),
+            Workspace.id.desc(),
+        )
     )
 
-    results = db.execute(statement).all()
+    rows = db.execute(statement).all()
 
-    workspaces = []
-
-    for workspace, role in results:
-        workspace_data = WorkspaceResponse.model_validate(
-            workspace
-        ).model_dump()
-
-        workspaces.append(
-            WorkspaceListResponse(
-                **workspace_data,
-                role=role
-            )
+    return [
+        WorkspaceListResponse(
+            id=workspace.id,
+            name=workspace.name,
+            description=workspace.description,
+            owner_id=workspace.owner_id,
+            created_at=workspace.created_at,
+            updated_at=workspace.updated_at,
+            role=membership.role,
         )
-
-    return workspaces
+        for workspace, membership in rows
+    ]
 
 
 @router.get(
     "/{workspace_id}",
-    response_model=WorkspaceListResponse
+    response_model=WorkspaceResponse,
 )
-def get_workspace(
+def read_workspace(
     workspace_id: int,
     membership: WorkspaceMember = Depends(
         get_workspace_membership
     ),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
-    workspace = db.get(Workspace, workspace_id)
+
+    workspace = db.get(
+        Workspace,
+        workspace_id,
+    )
 
     if workspace is None:
+
         raise HTTPException(
             status_code=404,
-            detail="Workspace not found"
+            detail="Workspace not found",
         )
 
-    workspace_data = WorkspaceResponse.model_validate(
-        workspace
-    ).model_dump()
-
-    return WorkspaceListResponse(
-        **workspace_data,
-        role=membership.role
-    )
+    return workspace
 
 
 @router.patch(
     "/{workspace_id}",
-    response_model=WorkspaceResponse
+    response_model=WorkspaceResponse,
 )
 def update_workspace(
     workspace_id: int,
-    workspace_data: WorkspaceUpdate,
+    data: WorkspaceUpdate,
     membership: WorkspaceMember = Depends(
-        require_workspace_admin
+        get_workspace_membership
     ),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
-    workspace = db.get(Workspace, workspace_id)
 
-    if workspace is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Workspace not found"
-        )
+    require_workspace_admin(membership)
 
-    updated_fields = workspace_data.model_dump(
-        exclude_unset=True
+    workspace = db.get(
+        Workspace,
+        workspace_id,
     )
 
-    for field, value in updated_fields.items():
-        setattr(workspace, field, value)
+    if workspace is None:
+
+        raise HTTPException(
+            status_code=404,
+            detail="Workspace not found",
+        )
+
+    updates = data.model_dump(
+        exclude_unset=True,
+    )
+
+    changed_fields = [
+        field
+        for field, value in updates.items()
+        if getattr(workspace, field) != value
+    ]
 
     try:
+
+        for field, value in updates.items():
+
+            setattr(
+                workspace,
+                field,
+                value,
+            )
+
+        if changed_fields:
+
+            field_names = ", ".join(
+                field.replace("_", " ")
+                for field in changed_fields
+            )
+
+            record_workspace_activity(
+                db,
+                workspace=workspace,
+                actor_id=membership.user_id,
+                action="workspace_updated",
+                description=(
+                    f'Updated workspace "{workspace.name}": '
+                    f'{field_names}.'
+                ),
+            )
+
         db.commit()
 
     except SQLAlchemyError:
+
         db.rollback()
 
         raise HTTPException(
             status_code=500,
-            detail="Unable to update workspace"
+            detail="Unable to update workspace",
         )
 
     db.refresh(workspace)
@@ -187,36 +249,47 @@ def update_workspace(
 def delete_workspace(
     workspace_id: int,
     membership: WorkspaceMember = Depends(
-        require_workspace_owner
+        get_workspace_membership
     ),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
-    workspace = db.get(Workspace, workspace_id)
+
+    require_workspace_owner(membership)
+
+    workspace = db.get(
+        Workspace,
+        workspace_id,
+    )
 
     if workspace is None:
+
         raise HTTPException(
             status_code=404,
-            detail="Workspace not found"
+            detail="Workspace not found",
         )
 
     if workspace.owner_id != membership.user_id:
+
         raise HTTPException(
             status_code=403,
-            detail="Workspace owner permission required"
+            detail="Only the workspace owner can delete it",
         )
 
     try:
+
         db.delete(workspace)
+
         db.commit()
 
     except SQLAlchemyError:
+
         db.rollback()
 
         raise HTTPException(
             status_code=500,
-            detail="Unable to delete workspace"
+            detail="Unable to delete workspace",
         )
 
     return {
-        "message": "Workspace deleted successfully"
+        "message": "Workspace deleted successfully",
     }

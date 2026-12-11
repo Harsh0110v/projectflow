@@ -21,16 +21,31 @@ from app.models.task import (
     TaskPriority,
 )
 
+from app.models.activity_event import ActivityEvent
+
 
 __all__ = [
+
     "User",
+
     "Workspace",
+
     "WorkspaceMember",
+
     "WorkspaceRole",
+
     "Project",
+
     "ProjectMember",
+
     "ProjectRole",
+
     "KanbanColumn",
+
     "Task",
+
     "TaskPriority",
+
+    "ActivityEvent",
+
 ]
