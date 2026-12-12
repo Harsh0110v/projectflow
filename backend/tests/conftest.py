@@ -127,6 +127,62 @@ def project_environment(client):
 
 
 @pytest.fixture
+def two_project_environment(client, project_environment):
+    context = project_environment.copy()
+    headers = context["users"]["owner"]["headers"]
+
+    response = client.patch(
+        context["project_url"],
+        headers=headers,
+        json={"name": "Visible Project"},
+    )
+    assert response.status_code == 200
+
+    response = client.post(
+        f"{context['workspace_url']}/projects",
+        headers=headers,
+        json={"name": "Restricted Project"},
+    )
+    assert response.status_code == 201
+
+    restricted_id = response.json()["id"]
+    restricted_url = (
+        f"{context['workspace_url']}/projects/{restricted_id}"
+    )
+
+    projects = []
+
+    for project_id, url in [
+        (context["project_id"], context["project_url"]),
+        (restricted_id, restricted_url),
+    ]:
+        response = client.get(
+            f"{url}/columns",
+            headers=headers,
+        )
+        assert response.status_code == 200
+
+        projects.append({
+            "id": project_id,
+            "url": url,
+            "columns": {
+                column["name"]: column["id"]
+                for column in response.json()
+            },
+        })
+
+    context["client"] = client
+    context["accounts"] = context["users"]
+    context["projects"] = projects
+    context["visible_id"] = context["project_id"]
+    context["restricted_id"] = restricted_id
+    context["columns"] = projects[0]["columns"]
+    context["tasks_url"] = f"{context['project_url']}/tasks"
+
+    return context
+
+
+@pytest.fixture
 def sample_plan_data():
     return {
         "project_summary": "A project management platform for teams.",
