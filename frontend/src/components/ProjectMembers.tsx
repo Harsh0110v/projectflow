@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
 import { useAuth } from "../context/useAuth";
-
 import {
   getProjectMembers,
   addProjectMember,
@@ -16,62 +15,57 @@ import type {
   AssignedProjectRole,
 } from "../types/project";
 
-
 interface ProjectMembersProps {
   workspaceId: number;
   projectId: number;
   currentRole: ProjectRole;
 }
 
+const inputClass =
+  "w-full rounded-lg border border-slate-300 bg-white px-3 py-2";
+
+const errorClass =
+  "mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700";
+
+function RoleOptions() {
+  return (
+    <>
+      <option value="member">Member</option>
+      <option value="manager">Project Manager</option>
+    </>
+  );
+}
 
 export default function ProjectMembers({
   workspaceId,
   projectId,
   currentRole,
 }: ProjectMembersProps) {
-
   const { token } = useAuth();
 
   const [members, setMembers] = useState<ProjectMember[]>([]);
   const [email, setEmail] = useState("");
-  const [role, setRole] =
-    useState<AssignedProjectRole>("member");
+  const [role, setRole] = useState<AssignedProjectRole>("member");
 
   const [isLoading, setIsLoading] = useState(true);
   const [isBusy, setIsBusy] = useState(false);
-
   const [error, setError] = useState("");
   const [actionError, setActionError] = useState("");
   const [success, setSuccess] = useState("");
 
-  const isAdmin =
-    currentRole === "owner" ||
-    currentRole === "admin";
-
-  const canManage =
-    isAdmin || currentRole === "manager";
-
+  const isAdmin = currentRole === "owner" || currentRole === "admin";
+  const canManage = isAdmin || currentRole === "manager";
 
   useEffect(() => {
-
     if (!token) return;
 
     let cancelled = false;
 
-    getProjectMembers(
-      workspaceId,
-      projectId,
-      token,
-    )
+    getProjectMembers(workspaceId, projectId, token)
       .then((data) => {
-
-        if (!cancelled) {
-          setMembers(data);
-        }
-
+        if (!cancelled) setMembers(data);
       })
       .catch((err) => {
-
         if (!cancelled) {
           setError(
             err instanceof Error
@@ -79,196 +73,127 @@ export default function ProjectMembers({
               : "Unable to load project members.",
           );
         }
-
       })
       .finally(() => {
-
-        if (!cancelled) {
-          setIsLoading(false);
-        }
-
+        if (!cancelled) setIsLoading(false);
       });
 
     return () => {
       cancelled = true;
     };
-
   }, [workspaceId, projectId, token]);
 
-
-  async function handleAddMember(
-    event: FormEvent<HTMLFormElement>,
+  async function runAction(
+    action: () => Promise<void>,
+    successMessage: string,
+    errorMessage: string,
   ) {
-
-    event.preventDefault();
-
-    if (!token || isBusy || !canManage) return;
-
     setActionError("");
     setSuccess("");
     setIsBusy(true);
 
     try {
-
-      const member = await addProjectMember(
-        workspaceId,
-        projectId,
-        {
-          email: email.trim(),
-          role: isAdmin ? role : "member",
-        },
-        token,
-      );
-
-      setMembers((previous) => [
-        ...previous,
-        member,
-      ]);
-
-      setEmail("");
-      setRole("member");
-
-      setSuccess("Project member added successfully.");
-
+      await action();
+      setSuccess(successMessage);
     } catch (err) {
-
       setActionError(
-        err instanceof Error
-          ? err.message
-          : "Unable to add project member.",
+        err instanceof Error ? err.message : errorMessage,
       );
-
     } finally {
-
       setIsBusy(false);
-
     }
   }
 
+  async function handleAddMember(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (!token || isBusy || !canManage) return;
+
+    await runAction(
+      async () => {
+        const member = await addProjectMember(
+          workspaceId,
+          projectId,
+          {
+            email: email.trim(),
+            role: isAdmin ? role : "member",
+          },
+          token,
+        );
+
+        setMembers((previous) => [...previous, member]);
+        setEmail("");
+        setRole("member");
+      },
+      "Project member added successfully.",
+      "Unable to add project member.",
+    );
+  }
 
   async function handleRoleChange(
     member: ProjectMember,
     newRole: AssignedProjectRole,
   ) {
-
-    if (
-      !token ||
-      isBusy ||
-      !isAdmin ||
-      member.role === newRole
-    ) return;
-
-    setActionError("");
-    setSuccess("");
-    setIsBusy(true);
-
-    try {
-
-      const updatedMember = await updateProjectMember(
-        workspaceId,
-        projectId,
-        member.user_id,
-        { role: newRole },
-        token,
-      );
-
-      setMembers((previous) =>
-        previous.map((item) =>
-          item.user_id === member.user_id
-            ? updatedMember
-            : item,
-        ),
-      );
-
-      setSuccess("Project member role updated.");
-
-    } catch (err) {
-
-      setActionError(
-        err instanceof Error
-          ? err.message
-          : "Unable to update member role.",
-      );
-
-    } finally {
-
-      setIsBusy(false);
-
+    if (!token || isBusy || !isAdmin || member.role === newRole) {
+      return;
     }
-  }
 
+    await runAction(
+      async () => {
+        const updatedMember = await updateProjectMember(
+          workspaceId,
+          projectId,
+          member.user_id,
+          { role: newRole },
+          token,
+        );
+
+        setMembers((previous) =>
+          previous.map((item) =>
+            item.user_id === member.user_id ? updatedMember : item,
+          ),
+        );
+      },
+      "Project member role updated.",
+      "Unable to update member role.",
+    );
+  }
 
   function canRemoveMember(member: ProjectMember) {
-
     return (
       isAdmin ||
-      (
-        currentRole === "manager" &&
-        member.role === "member"
-      )
+      (currentRole === "manager" && member.role === "member")
     );
   }
 
+  async function handleRemoveMember(member: ProjectMember) {
+    if (!token || isBusy || !canRemoveMember(member)) return;
 
-  async function handleRemoveMember(
-    member: ProjectMember,
-  ) {
-
-    if (
-      !token ||
-      isBusy ||
-      !canRemoveMember(member)
-    ) return;
-
-    const confirmed = window.confirm(
-      `Remove ${member.full_name} from this project?`,
-    );
-
-    if (!confirmed) return;
-
-    setActionError("");
-    setSuccess("");
-    setIsBusy(true);
-
-    try {
-
-      await removeProjectMember(
-        workspaceId,
-        projectId,
-        member.user_id,
-        token,
-      );
-
-      setMembers((previous) =>
-        previous.filter(
-          (item) => item.user_id !== member.user_id,
-        ),
-      );
-
-      setSuccess("Project member removed.");
-
-    } catch (err) {
-
-      setActionError(
-        err instanceof Error
-          ? err.message
-          : "Unable to remove project member.",
-      );
-
-    } finally {
-
-      setIsBusy(false);
-
+    if (!window.confirm(`Remove ${member.full_name} from this project?`)) {
+      return;
     }
-  }
 
+    await runAction(
+      async () => {
+        await removeProjectMember(
+          workspaceId,
+          projectId,
+          member.user_id,
+          token,
+        );
+
+        setMembers((previous) =>
+          previous.filter((item) => item.user_id !== member.user_id),
+        );
+      },
+      "Project member removed.",
+      "Unable to remove project member.",
+    );
+  }
 
   return (
-
     <section className="rounded-xl border border-slate-200 bg-white p-6">
-
       <div className="flex items-center justify-between">
-
         <h2 className="text-xl font-semibold text-slate-900">
           Project Members
         </h2>
@@ -276,7 +201,6 @@ export default function ProjectMembers({
         <span className="rounded-full bg-slate-100 px-3 py-1 text-sm text-slate-600">
           {members.length}
         </span>
-
       </div>
 
       <p className="mt-2 text-sm text-slate-500">
@@ -284,27 +208,15 @@ export default function ProjectMembers({
       </p>
 
       <p className="mt-2 text-xs text-slate-500">
-        Workspace owners and administrators have automatic
-        project access.
+        Workspace owners and administrators have automatic project access.
       </p>
 
       {isLoading && (
-        <p className="mt-4 text-slate-500">
-          Loading project members...
-        </p>
+        <p className="mt-4 text-slate-500">Loading project members...</p>
       )}
 
-      {error && (
-        <p className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">
-          {error}
-        </p>
-      )}
-
-      {actionError && (
-        <p className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">
-          {actionError}
-        </p>
-      )}
+      {error && <p className={errorClass}>{error}</p>}
+      {actionError && <p className={errorClass}>{actionError}</p>}
 
       {success && (
         <p className="mt-4 rounded-lg bg-green-50 p-3 text-sm text-green-700">
@@ -313,15 +225,11 @@ export default function ProjectMembers({
       )}
 
       {canManage && !isLoading && !error && (
-
         <form
           onSubmit={handleAddMember}
           className="mt-5 space-y-3 rounded-lg bg-slate-50 p-4"
         >
-
-          <h3 className="font-medium text-slate-800">
-            Assign a member
-          </h3>
+          <h3 className="font-medium text-slate-800">Assign a member</h3>
 
           <label
             htmlFor="project-member-email"
@@ -334,20 +242,16 @@ export default function ProjectMembers({
             id="project-member-email"
             type="email"
             value={email}
-            onChange={(event) =>
-              setEmail(event.target.value)
-            }
+            onChange={(event) => setEmail(event.target.value)}
             placeholder="member@example.com"
             required
             maxLength={255}
             disabled={isBusy}
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+            className={inputClass}
           />
 
           {isAdmin && (
-
             <>
-
               <label
                 htmlFor="project-member-role"
                 className="block text-sm text-slate-700"
@@ -359,26 +263,14 @@ export default function ProjectMembers({
                 id="project-member-role"
                 value={role}
                 onChange={(event) =>
-                  setRole(
-                    event.target.value as AssignedProjectRole,
-                  )
+                  setRole(event.target.value as AssignedProjectRole)
                 }
                 disabled={isBusy}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+                className={inputClass}
               >
-
-                <option value="member">
-                  Member
-                </option>
-
-                <option value="manager">
-                  Project Manager
-                </option>
-
+                <RoleOptions />
               </select>
-
             </>
-
           )}
 
           <button
@@ -388,54 +280,39 @@ export default function ProjectMembers({
           >
             {isBusy ? "Please wait..." : "Add Member"}
           </button>
-
         </form>
-
       )}
 
       {!isLoading && !error && members.length === 0 && (
-
         <p className="mt-5 rounded-lg border border-dashed border-slate-300 p-4 text-center text-sm text-slate-500">
           No assigned project members yet.
         </p>
-
       )}
 
       <div className="mt-5 space-y-3">
-
         {members.map((member) => (
-
           <div
             key={member.id}
             className="rounded-lg border border-slate-200 p-4"
           >
-
             <div className="flex flex-wrap items-start justify-between gap-2">
-
               <div className="min-w-0">
-
                 <p className="font-medium text-slate-900">
                   {member.full_name}
                 </p>
-
                 <p className="break-all text-sm text-slate-500">
                   {member.email}
                 </p>
-
               </div>
 
               <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-medium capitalize text-indigo-700">
                 {member.role}
               </span>
-
             </div>
 
             {canManage && (
-
               <div className="mt-3 flex flex-wrap items-center gap-2">
-
                 {isAdmin && (
-
                   <select
                     aria-label={`Role for ${member.full_name}`}
                     value={member.role}
@@ -448,45 +325,25 @@ export default function ProjectMembers({
                     disabled={isBusy}
                     className="rounded-md border border-slate-300 px-2 py-1 text-sm"
                   >
-
-                    <option value="member">
-                      Member
-                    </option>
-
-                    <option value="manager">
-                      Project Manager
-                    </option>
-
+                    <RoleOptions />
                   </select>
-
                 )}
 
                 {canRemoveMember(member) && (
-
                   <button
                     type="button"
                     disabled={isBusy}
-                    onClick={() =>
-                      handleRemoveMember(member)
-                    }
+                    onClick={() => handleRemoveMember(member)}
                     className="rounded-md px-3 py-1 text-sm text-red-600 hover:bg-red-50 disabled:opacity-50"
                   >
                     Remove
                   </button>
-
                 )}
-
               </div>
-
             )}
-
           </div>
-
         ))}
-
       </div>
-
     </section>
-
   );
 }
