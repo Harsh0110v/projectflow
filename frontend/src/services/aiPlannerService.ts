@@ -1,78 +1,88 @@
 import { apiRequest } from "./api";
 
 import type {
-    AIPlanRequest,
-    AIProposal,
+  AIPlanRequest,
+  AIProposal,
+  AIProposalApproval,
+  AIProposalApprovalResponse,
 } from "../types/aiPlanner";
 
-
-function getPlannerUrl(
-    workspaceId: number,
-    projectId: number,
-): string {
-
-    return (
-        `/workspaces/${workspaceId}` +
-        `/projects/${projectId}/ai-planner`
-    );
+function getPlannerUrl(workspaceId: number, projectId: number) {
+  return `/workspaces/${workspaceId}/projects/${projectId}/ai-planner`;
 }
 
-
-export async function generateAIPlan(
-    workspaceId: number,
-    projectId: number,
-    data: AIPlanRequest,
-    token: string,
-): Promise<AIProposal> {
-
-    return apiRequest<AIProposal>(
-        `${getPlannerUrl(workspaceId, projectId)}/generate`,
-        {
-            method: "POST",
-            headers: {
-                Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify(data),
-        },
-    );
+export function generateAIPlan(
+  workspaceId: number,
+  projectId: number,
+  data: AIPlanRequest,
+  token: string,
+) {
+  return apiRequest<AIProposal>(
+    `${getPlannerUrl(workspaceId, projectId)}/generate`,
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify(data),
+    },
+  );
 }
 
-
-export async function getAIProposals(
-    workspaceId: number,
-    projectId: number,
-    token: string,
-    limit = 20,
-): Promise<AIProposal[]> {
-
-    return apiRequest<AIProposal[]>(
-        `${getPlannerUrl(workspaceId, projectId)}` +
-        `/proposals?limit=${limit}`,
-        {
-            method: "GET",
-            headers: {
-                Authorization: `Bearer ${token}`,
-            },
-        },
-    );
+export function getAIProposals(
+  workspaceId: number,
+  projectId: number,
+  token: string,
+  limit = 20,
+) {
+  return apiRequest<AIProposal[]>(
+    `${getPlannerUrl(workspaceId, projectId)}/proposals?limit=${limit}`,
+    {
+      headers: { Authorization: `Bearer ${token}` },
+    },
+  );
 }
 
+export function getAIProposal(
+  workspaceId: number,
+  projectId: number,
+  proposalId: number,
+  token: string,
+) {
+  return apiRequest<AIProposal>(
+    `${getPlannerUrl(workspaceId, projectId)}/proposals/${proposalId}`,
+    {
+      headers: { Authorization: `Bearer ${token}` },
+    },
+  );
+}
 
-export async function getAIProposal(
-    workspaceId: number,
-    projectId: number,
-    proposalId: number,
-    token: string,
-): Promise<AIProposal> {
+export function approveAIProposal(
+  workspaceId: number,
+  projectId: number,
+  proposalId: number,
+  data: AIProposalApproval,
+  token: string,
+) {
+  return apiRequest<AIProposalApprovalResponse>(
+    `${getPlannerUrl(workspaceId, projectId)}/proposals/${proposalId}/approve`,
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify(data),
+    },
+  );
+}
 
-    return apiRequest<AIProposal>(
-        `${getPlannerUrl(workspaceId, projectId)}` +
-        `/proposals/${proposalId}`,
-        {
-            method: "GET",
-            headers: {
-                Authorization: `Bearer ${token}`,
-            },
-        },
-    );
+export function rejectAIProposal(
+  workspaceId: number,
+  projectId: number,
+  proposalId: number,
+  token: string,
+) {
+  return apiRequest<AIProposal>(
+    `${getPlannerUrl(workspaceId, projectId)}/proposals/${proposalId}/reject`,
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    },
+  );
 }

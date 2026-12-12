@@ -1,18 +1,35 @@
 import { useEffect, useRef, useState } from "react";
 
-import { useAuth } from "../context/useAuth";
-import { generateAIPlan, getAIProposals } from "../services/aiPlannerService";
-import type { AIPlanRequest, AIProposal } from "../types/aiPlanner";
-
 import AIPlannerForm from "./AIPlannerForm";
 import AIPlanPreview from "./AIPlanPreview";
 import AIProposalHistory from "./AIProposalHistory";
+import AIProposalReview from "./AIProposalReview";
 
-interface AIProjectPlannerProps {
+import { useAuth } from "../context/useAuth";
+import { canReviewAIProposal } from "../utils/aiPermissions";
+
+import {
+  generateAIPlan,
+  getAIProposals,
+  approveAIProposal,
+  rejectAIProposal,
+} from "../services/aiPlannerService";
+
+import type {
+  AIPlanRequest,
+  AIProposal,
+  AIProposalApproval,
+} from "../types/aiPlanner";
+
+import type { ProjectRole } from "../types/project";
+
+interface Props {
   workspaceId: number;
   projectId: number;
   projectName: string;
   projectDescription: string | null;
+  currentRole: ProjectRole;
+  onApproved: () => void;
 }
 
 export default function AIProjectPlanner({
@@ -20,7 +37,9 @@ export default function AIProjectPlanner({
   projectId,
   projectName,
   projectDescription,
-}: AIProjectPlannerProps) {
+  currentRole,
+  onApproved,
+}: Props) {
   const { token } = useAuth();
 
   const [proposals, setProposals] = useState<AIProposal[]>([]);
@@ -29,17 +48,34 @@ export default function AIProjectPlanner({
 
   const [isLoading, setIsLoading] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isReviewing, setIsReviewing] = useState(false);
+
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [refreshCount, setRefreshCount] = useState(0);
 
-  const generationInProgress = useRef(false);
+  const actionInProgress = useRef(false);
+
+  const isBusy = isLoading || isGenerating || isReviewing;
 
   const selectedProposal = proposals.find(
     (proposal) => proposal.id === selectedProposalId,
   );
 
-  const isBusy = isLoading || isGenerating;
+  const canReview = canReviewAIProposal(currentRole);
+
+  function clearMessages() {
+    setError("");
+    setSuccess("");
+  }
+
+  function replaceProposal(proposal: AIProposal) {
+    setProposals((current) =>
+      current.map((item) =>
+        item.id === proposal.id ? proposal : item,
+      ),
+    );
+  }
 
   useEffect(() => {
     if (!token) return;
@@ -47,14 +83,15 @@ export default function AIProjectPlanner({
     let cancelled = false;
 
     getAIProposals(workspaceId, projectId, token)
-      .then((result) => {
+      .then((data) => {
         if (cancelled) return;
 
-        setProposals(result);
-        setSelectedProposalId((currentId) =>
-          result.some((proposal) => proposal.id === currentId)
-            ? currentId
-            : result[0]?.id ?? null,
+        setProposals(data);
+
+        setSelectedProposalId((current) =>
+          data.some((proposal) => proposal.id === current)
+            ? current
+            : data[0]?.id ?? null,
         );
       })
       .catch((err) => {
@@ -75,23 +112,25 @@ export default function AIProjectPlanner({
     };
   }, [workspaceId, projectId, token, refreshCount]);
 
-  function clearMessages() {
-    setError("");
-    setSuccess("");
-  }
-
   function handleRefresh() {
-    if (!token || isLoading || generationInProgress.current) return;
+    if (!token || isBusy || actionInProgress.current) return;
 
     clearMessages();
     setIsLoading(true);
     setRefreshCount((current) => current + 1);
   }
 
-  async function handleGenerate(data: AIPlanRequest) {
-    if (!token || isLoading || generationInProgress.current) return;
+  function handleSelect(proposal: AIProposal) {
+    if (isBusy || actionInProgress.current) return;
 
-    generationInProgress.current = true;
+    clearMessages();
+    setSelectedProposalId(proposal.id);
+  }
+
+  async function handleGenerate(data: AIPlanRequest) {
+    if (!token || isBusy || actionInProgress.current) return;
+
+    actionInProgress.current = true;
     setIsGenerating(true);
     clearMessages();
 
@@ -103,14 +142,15 @@ export default function AIProjectPlanner({
         token,
       );
 
-      setProposals((previous) => [
+      setProposals((current) => [
         proposal,
-        ...previous.filter((item) => item.id !== proposal.id),
+        ...current.filter((item) => item.id !== proposal.id),
       ]);
 
       setSelectedProposalId(proposal.id);
+
       setSuccess(
-        `Successfully generated ${proposal.generated_plan.tasks.length} proposed tasks.`,
+        `AI generated ${proposal.generated_plan.tasks.length} tasks.`,
       );
     } catch (err) {
       setError(
@@ -119,33 +159,89 @@ export default function AIProjectPlanner({
           : "Unable to generate an AI project plan.",
       );
     } finally {
-      generationInProgress.current = false;
+      actionInProgress.current = false;
       setIsGenerating(false);
     }
   }
 
+  async function handleReview(
+    approval?: AIProposalApproval,
+  ) {
+    if (
+      !token ||
+      !canReview ||
+      !selectedProposal ||
+      selectedProposal.status !== "pending" ||
+      isBusy ||
+      actionInProgress.current
+    ) {
+      return;
+    }
+
+    actionInProgress.current = true;
+    setIsReviewing(true);
+    clearMessages();
+
+    try {
+      if (approval) {
+        const result = await approveAIProposal(
+          workspaceId,
+          projectId,
+          selectedProposal.id,
+          approval,
+          token,
+        );
+
+        replaceProposal(result.proposal);
+
+        setSuccess(
+          `${result.created_task_count} tasks added to the Kanban board.`,
+        );
+
+        onApproved();
+      } else {
+        const proposal = await rejectAIProposal(
+          workspaceId,
+          projectId,
+          selectedProposal.id,
+          token,
+        );
+
+        replaceProposal(proposal);
+        setSuccess("AI proposal rejected successfully.");
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to review the AI proposal.",
+      );
+    } finally {
+      actionInProgress.current = false;
+      setIsReviewing(false);
+    }
+  }
+
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+    <section className="rounded-xl border border-gray-200 bg-white p-6">
       <div className="mb-6">
-        <div className="flex flex-wrap items-center gap-3">
-          <h2 className="text-xl font-semibold text-slate-900">
-            AI Project Planner
-          </h2>
+        <h2 className="text-xl font-semibold text-gray-900">
+          AI Project Planner
+        </h2>
 
-          <span className="rounded-full bg-indigo-100 px-3 py-1 text-xs font-medium text-indigo-700">
-            Powered by Gemini
-          </span>
-        </div>
-
-        <p className="mt-2 text-sm text-slate-600">
-          Generate actionable tasks and recommended next steps for {projectName}.
+        <p className="mt-1 text-sm text-gray-600">
+          Generate and review suggested tasks for {projectName}.
         </p>
+
+        <span className="mt-2 inline-block rounded-full bg-purple-50 px-3 py-1 text-xs font-medium text-purple-700">
+          Powered by Gemini
+        </span>
       </div>
 
       {error && (
         <div
           role="alert"
-          className="mb-4 rounded-lg bg-red-50 p-4 text-sm text-red-700"
+          className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700"
         >
           {error}
         </div>
@@ -154,7 +250,7 @@ export default function AIProjectPlanner({
       {success && (
         <div
           role="status"
-          className="mb-4 rounded-lg bg-green-50 p-4 text-sm text-green-700"
+          className="mb-4 rounded-lg bg-green-50 p-3 text-sm text-green-700"
         >
           {success}
         </div>
@@ -168,44 +264,49 @@ export default function AIProjectPlanner({
             onGenerate={handleGenerate}
           />
 
-          <div className="border-t border-slate-200 pt-5">
-            <AIProposalHistory
-              proposals={proposals}
-              selectedProposalId={selectedProposalId}
-              isLoading={isLoading}
-              isBusy={isGenerating}
-              onSelect={(proposal) => setSelectedProposalId(proposal.id)}
-              onRefresh={handleRefresh}
-            />
-          </div>
+          <AIProposalHistory
+            proposals={proposals}
+            selectedProposalId={selectedProposalId}
+            isLoading={isLoading}
+            isBusy={isBusy}
+            onSelect={handleSelect}
+            onRefresh={handleRefresh}
+          />
         </div>
 
-        <div className="xl:col-span-2">
-          {isGenerating && (
-            <div
-              role="status"
-              className="mb-4 rounded-lg border border-indigo-200 bg-indigo-50 p-4 text-sm text-indigo-700"
-            >
-              Gemini is generating your project plan.
-              Please wait and do not submit another request.
-            </div>
-          )}
-
+        <div className="min-w-0 xl:col-span-2">
           {selectedProposal ? (
-            <AIPlanPreview proposal={selectedProposal} />
-          ) : (
-            <div className="flex min-h-64 items-center justify-center rounded-lg border border-dashed border-slate-300 p-6 text-center">
-              <div>
-                <h3 className="font-medium text-slate-700">
-                  Your AI-generated plan
-                </h3>
+            <>
+              <AIPlanPreview proposal={selectedProposal} />
 
-                <p className="mt-2 text-sm text-slate-500">
-                  {isLoading
-                    ? "Loading project proposals..."
-                    : "Generate or select a proposal to view its tasks."}
+              {selectedProposal.status === "pending" &&
+                (canReview ? (
+                  <AIProposalReview
+                    key={selectedProposal.id}
+                    proposal={selectedProposal}
+                    isBusy={isBusy}
+                    onApprove={handleReview}
+                    onReject={() => handleReview()}
+                  />
+                ) : (
+                  <div className="mt-4 rounded-lg bg-gray-100 p-4 text-sm text-gray-600">
+                    Only workspace owners, administrators and
+                    project managers can approve or reject
+                    AI proposals.
+                  </div>
+                ))}
+
+              {isReviewing && (
+                <p className="mt-4 text-sm text-gray-600">
+                  Processing proposal...
                 </p>
-              </div>
+              )}
+            </>
+          ) : (
+            <div className="rounded-lg border border-dashed border-gray-300 p-8 text-center text-sm text-gray-500">
+              {isLoading
+                ? "Loading AI proposals..."
+                : "Generate or select a proposal to view its tasks."}
             </div>
           )}
         </div>
