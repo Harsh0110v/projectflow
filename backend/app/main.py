@@ -1,9 +1,8 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, status
 
 from fastapi.middleware.cors import CORSMiddleware
 
 from sqlalchemy import text
-
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.database import engine
@@ -20,6 +19,7 @@ from app.routers import (
     calendar,
     activity,
     ai_planner,
+    ai_review,
 )
 
 
@@ -50,16 +50,28 @@ app.add_middleware(
 
 
 app.include_router(auth.router)
+
 app.include_router(workspace.router)
+
 app.include_router(workspace_member.router)
+
 app.include_router(project.router)
+
 app.include_router(project_member.router)
+
 app.include_router(kanban_column.router)
+
 app.include_router(task.router)
+
 app.include_router(dashboard.router)
+
 app.include_router(calendar.router)
+
 app.include_router(activity.router)
+
 app.include_router(ai_planner.router)
+
+app.include_router(ai_review.router)
 
 
 @app.get("/")
@@ -71,7 +83,7 @@ def root():
 
 
 @app.get("/health")
-def health_check():
+def health():
 
     return {
         "status": "ok"
@@ -79,13 +91,15 @@ def health_check():
 
 
 @app.get("/health/database")
-def database_health_check():
+def database_health():
 
     try:
 
         with engine.connect() as connection:
 
-            connection.execute(text("SELECT 1"))
+            connection.execute(
+                text("SELECT 1")
+            )
 
         return {
             "status": "ok",
@@ -95,6 +109,8 @@ def database_health_check():
     except SQLAlchemyError:
 
         raise HTTPException(
-            status_code=503,
+            status_code=(
+                status.HTTP_503_SERVICE_UNAVAILABLE
+            ),
             detail="Database connection failed.",
         ) from None
