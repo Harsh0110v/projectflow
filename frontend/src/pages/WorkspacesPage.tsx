@@ -1,20 +1,27 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "react-router-dom";
+
 import Navbar from "../components/Navbar";
 import { useAuth } from "../context/useAuth";
-import {
-  getWorkspaces,
-  createWorkspace,
-} from "../services/workspaceService";
+import { getWorkspaces, createWorkspace } from "../services/workspaceService";
 import type { WorkspaceWithRole } from "../types/workspace";
 
-function WorkspacesPage() {
+const emptyForm = { name: "", description: "" };
+
+const inputClass =
+  "mt-2 w-full rounded-lg border border-slate-300 px-4 py-3";
+
+const labelClass = "block font-medium text-slate-700";
+
+const buttonClass =
+  "rounded-lg bg-indigo-600 px-5 py-3 text-white hover:bg-indigo-700 disabled:opacity-50";
+
+export default function WorkspacesPage() {
   const { token } = useAuth();
 
   const [workspaces, setWorkspaces] = useState<WorkspaceWithRole[]>([]);
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
+  const [form, setForm] = useState(emptyForm);
   const [showForm, setShowForm] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isCreating, setIsCreating] = useState(false);
@@ -28,25 +35,27 @@ function WorkspacesPage() {
 
     getWorkspaces(token)
       .then((data) => {
-        if (!cancelled) {
-          setWorkspaces(data);
-        }
+        if (!cancelled) setWorkspaces(data);
       })
       .catch((err) => {
         if (!cancelled) {
-          setError(err.message);
+          setError(
+            err instanceof Error ? err.message : "Unable to load workspaces.",
+          );
         }
       })
       .finally(() => {
-        if (!cancelled) {
-          setIsLoading(false);
-        }
+        if (!cancelled) setIsLoading(false);
       });
 
     return () => {
       cancelled = true;
     };
   }, [token]);
+
+  function updateField(field: keyof typeof emptyForm, value: string) {
+    setForm((previous) => ({ ...previous, [field]: value }));
+  }
 
   async function handleCreateWorkspace(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -55,7 +64,7 @@ function WorkspacesPage() {
 
     setFormError("");
 
-    if (name.trim().length < 2) {
+    if (form.name.trim().length < 2) {
       setFormError("Workspace name must contain at least 2 characters.");
       return;
     }
@@ -65,10 +74,10 @@ function WorkspacesPage() {
     try {
       const workspace = await createWorkspace(
         {
-          name: name.trim(),
-          description: description.trim() || null,
+          name: form.name.trim(),
+          description: form.description.trim() || null,
         },
-        token
+        token,
       );
 
       const newWorkspace: WorkspaceWithRole = {
@@ -77,14 +86,11 @@ function WorkspacesPage() {
       };
 
       setWorkspaces((previous) => [newWorkspace, ...previous]);
-      setName("");
-      setDescription("");
+      setForm(emptyForm);
       setShowForm(false);
     } catch (err) {
       setFormError(
-        err instanceof Error
-          ? err.message
-          : "Unable to create workspace."
+        err instanceof Error ? err.message : "Unable to create workspace.",
       );
     } finally {
       setIsCreating(false);
@@ -101,7 +107,6 @@ function WorkspacesPage() {
             <h1 className="text-3xl font-bold text-slate-900">
               My Workspaces
             </h1>
-
             <p className="mt-2 text-slate-600">
               Manage your teams, workspaces and projects.
             </p>
@@ -109,11 +114,11 @@ function WorkspacesPage() {
 
           <button
             onClick={() => {
-              setShowForm(!showForm);
+              setShowForm((previous) => !previous);
               setFormError("");
             }}
             disabled={isCreating || isLoading || !!error}
-            className="rounded-lg bg-indigo-600 px-5 py-3 font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+            className={`${buttonClass} font-medium`}
           >
             {showForm ? "Cancel" : "+ Create Workspace"}
           </button>
@@ -135,50 +140,44 @@ function WorkspacesPage() {
             )}
 
             <div className="mt-4">
-              <label
-                htmlFor="workspaceName"
-                className="block font-medium text-slate-700"
-              >
+              <label htmlFor="workspaceName" className={labelClass}>
                 Workspace name
               </label>
-
               <input
                 id="workspaceName"
                 type="text"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
+                value={form.name}
+                onChange={(event) => updateField("name", event.target.value)}
                 required
                 maxLength={100}
                 disabled={isCreating}
                 placeholder="Enter workspace name"
-                className="mt-2 w-full rounded-lg border border-slate-300 px-4 py-3"
+                className={inputClass}
               />
             </div>
 
             <div className="mt-4">
-              <label
-                htmlFor="workspaceDescription"
-                className="block font-medium text-slate-700"
-              >
+              <label htmlFor="workspaceDescription" className={labelClass}>
                 Description (optional)
               </label>
-
               <textarea
                 id="workspaceDescription"
-                value={description}
-                onChange={(event) => setDescription(event.target.value)}
+                value={form.description}
+                onChange={(event) =>
+                  updateField("description", event.target.value)
+                }
                 maxLength={2000}
                 rows={4}
                 disabled={isCreating}
                 placeholder="Describe your workspace"
-                className="mt-2 w-full rounded-lg border border-slate-300 px-4 py-3"
+                className={inputClass}
               />
             </div>
 
             <button
               type="submit"
               disabled={isCreating}
-              className="mt-5 rounded-lg bg-indigo-600 px-5 py-3 text-white hover:bg-indigo-700 disabled:opacity-50"
+              className={`${buttonClass} mt-5`}
             >
               {isCreating ? "Creating..." : "Create Workspace"}
             </button>
@@ -192,59 +191,52 @@ function WorkspacesPage() {
         )}
 
         {isLoading && (
-          <p className="mt-8 text-slate-600">
-            Loading workspaces...
-          </p>
-        )}
-
-        {!isLoading && !error && workspaces.length === 0 && (
-          <div className="mt-8 rounded-xl border border-slate-200 bg-white p-10 text-center">
-            <h2 className="text-xl font-semibold">
-              No workspaces yet
-            </h2>
-
-            <p className="mt-2 text-slate-600">
-              Create your first workspace to get started.
-            </p>
-          </div>
+          <p className="mt-8 text-slate-600">Loading workspaces...</p>
         )}
 
         {!isLoading && !error && (
-          <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {workspaces.map((workspace) => (
-              <Link
-                key={workspace.id}
-                to={`/workspaces/${workspace.id}`}
-                className="rounded-xl border border-slate-200 bg-white p-6 transition hover:border-indigo-400 hover:shadow-md"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-indigo-100 text-xl font-bold text-indigo-600">
-                    {workspace.name.charAt(0).toUpperCase()}
+          workspaces.length === 0 ? (
+            <div className="mt-8 rounded-xl border border-slate-200 bg-white p-10 text-center">
+              <h2 className="text-xl font-semibold">No workspaces yet</h2>
+              <p className="mt-2 text-slate-600">
+                Create your first workspace to get started.
+              </p>
+            </div>
+          ) : (
+            <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              {workspaces.map((workspace) => (
+                <Link
+                  key={workspace.id}
+                  to={`/workspaces/${workspace.id}`}
+                  className="rounded-xl border border-slate-200 bg-white p-6 transition hover:border-indigo-400 hover:shadow-md"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-indigo-100 text-xl font-bold text-indigo-600">
+                      {workspace.name.charAt(0).toUpperCase()}
+                    </div>
+
+                    <span className="rounded-full bg-slate-100 px-3 py-1 text-sm font-medium capitalize text-slate-700">
+                      {workspace.role}
+                    </span>
                   </div>
 
-                  <span className="rounded-full bg-slate-100 px-3 py-1 text-sm font-medium capitalize text-slate-700">
-                    {workspace.role}
-                  </span>
-                </div>
+                  <h2 className="mt-4 break-words text-xl font-semibold text-slate-900">
+                    {workspace.name}
+                  </h2>
 
-                <h2 className="mt-4 break-words text-xl font-semibold text-slate-900">
-                  {workspace.name}
-                </h2>
+                  <p className="mt-2 line-clamp-3 break-words text-sm text-slate-600">
+                    {workspace.description || "No description provided."}
+                  </p>
 
-                <p className="mt-2 line-clamp-3 break-words text-sm text-slate-600">
-                  {workspace.description || "No description provided."}
-                </p>
-
-                <p className="mt-5 text-sm font-medium text-indigo-600">
-                  Open workspace →
-                </p>
-              </Link>
-            ))}
-          </div>
+                  <p className="mt-5 text-sm font-medium text-indigo-600">
+                    Open workspace &rarr;
+                  </p>
+                </Link>
+              ))}
+            </div>
+          )
         )}
       </main>
     </div>
   );
 }
-
-export default WorkspacesPage;
