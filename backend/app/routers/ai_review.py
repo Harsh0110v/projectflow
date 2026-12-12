@@ -1,41 +1,20 @@
-from fastapi import (
-    APIRouter,
-    Depends,
-    HTTPException,
-    status,
-)
-
-from sqlalchemy.exc import SQLAlchemyError
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-
-from app.core.project_permissions import (
-    ProjectAccess,
-    get_project_access,
-)
-
-from app.core.ai_permissions import (
-    require_ai_review_permission,
-)
+from app.core.transactions import database_transaction
+from app.core.project_permissions import ProjectAccess, get_project_access
+from app.core.ai_permissions import require_ai_review_permission
 
 from app.schemas.ai_planner import AIProposalResponse
-
 from app.schemas.ai_review import (
     AIProposalApproval,
     AIProposalApprovalResponse,
 )
-
 from app.schemas.task import TaskResponse
 
-from app.services.ai_proposal_service import (
-    get_project_proposal,
-)
-
-from app.services.ai_review_access_service import (
-    lock_ai_review_access,
-)
-
+from app.services.ai_proposal_service import get_project_proposal
+from app.services.ai_review_access_service import lock_ai_review_access
 from app.services.ai_review_service import (
     approve_ai_proposal,
     reject_ai_proposal,
@@ -43,12 +22,31 @@ from app.services.ai_review_service import (
 
 
 router = APIRouter(
-    prefix=(
-        "/workspaces/{workspace_id}"
-        "/projects/{project_id}/ai-planner"
-    ),
+    prefix="/workspaces/{workspace_id}/projects/{project_id}/ai-planner",
     tags=["AI Proposal Review"],
 )
+
+
+def get_locked_proposal(
+    db: Session,
+    workspace_id: int,
+    project_id: int,
+    reviewer_id: int,
+    proposal_id: int,
+):
+    lock_ai_review_access(
+        db,
+        workspace_id=workspace_id,
+        project_id=project_id,
+        user_id=reviewer_id,
+    )
+
+    return get_project_proposal(
+        db,
+        project_id,
+        proposal_id,
+        for_update=True,
+    )
 
 
 @router.post(
@@ -61,27 +59,18 @@ def approve_proposal(
     access: ProjectAccess = Depends(get_project_access),
     db: Session = Depends(get_db),
 ):
-
     require_ai_review_permission(access)
 
     workspace_id = access.project.workspace_id
     project_id = access.project.id
     reviewer_id = access.user_id
 
-    try:
-
-        lock_ai_review_access(
-            db,
-            workspace_id=workspace_id,
-            project_id=project_id,
-            user_id=reviewer_id,
-        )
-
-        proposal = get_project_proposal(
-            db,
-            project_id,
-            proposal_id,
-            for_update=True,
+    with database_transaction(
+        db,
+        "Unable to approve AI proposal. No tasks were created.",
+    ):
+        proposal = get_locked_proposal(
+            db, workspace_id, project_id, reviewer_id, proposal_id
         )
 
         created_tasks = approve_ai_proposal(
@@ -93,17 +82,13 @@ def approve_proposal(
         )
 
         db.flush()
-
         db.refresh(proposal)
 
         for task in created_tasks:
-
             db.refresh(task)
 
         response = AIProposalApprovalResponse(
-            proposal=AIProposalResponse.model_validate(
-                proposal
-            ),
+            proposal=AIProposalResponse.model_validate(proposal),
             created_tasks=[
                 TaskResponse.model_validate(task)
                 for task in created_tasks
@@ -111,33 +96,7 @@ def approve_proposal(
             created_task_count=len(created_tasks),
         )
 
-        db.commit()
-
-        return response
-
-    except HTTPException:
-
-        db.rollback()
-
-        raise
-
-    except SQLAlchemyError:
-
-        db.rollback()
-
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=(
-                "Unable to approve AI proposal. "
-                "No tasks were created."
-            ),
-        ) from None
-
-    except Exception:
-
-        db.rollback()
-
-        raise
+    return response
 
 
 @router.post(
@@ -149,27 +108,15 @@ def reject_proposal(
     access: ProjectAccess = Depends(get_project_access),
     db: Session = Depends(get_db),
 ):
-
     require_ai_review_permission(access)
 
     workspace_id = access.project.workspace_id
     project_id = access.project.id
     reviewer_id = access.user_id
 
-    try:
-
-        lock_ai_review_access(
-            db,
-            workspace_id=workspace_id,
-            project_id=project_id,
-            user_id=reviewer_id,
-        )
-
-        proposal = get_project_proposal(
-            db,
-            project_id,
-            proposal_id,
-            for_update=True,
+    with database_transaction(db, "Unable to reject AI proposal."):
+        proposal = get_locked_proposal(
+            db, workspace_id, project_id, reviewer_id, proposal_id
         )
 
         rejected_proposal = reject_ai_proposal(
@@ -180,34 +127,8 @@ def reject_proposal(
         )
 
         db.flush()
-
         db.refresh(rejected_proposal)
 
-        response = AIProposalResponse.model_validate(
-            rejected_proposal
-        )
+        response = AIProposalResponse.model_validate(rejected_proposal)
 
-        db.commit()
-
-        return response
-
-    except HTTPException:
-
-        db.rollback()
-
-        raise
-
-    except SQLAlchemyError:
-
-        db.rollback()
-
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Unable to reject AI proposal.",
-        ) from None
-
-    except Exception:
-
-        db.rollback()
-
-        raise
+    return response

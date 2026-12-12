@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { useAuth } from "../context/useAuth";
 
+import { useAuth } from "../context/useAuth";
 import {
   getWorkspaceMembers,
   addWorkspaceMember,
@@ -19,7 +19,27 @@ interface WorkspaceMembersProps {
   currentRole: WorkspaceRole;
 }
 
-function WorkspaceMembers({
+type MemberRole = "admin" | "member";
+
+const inputClass =
+  "mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-2";
+
+const labelClass =
+  "mt-3 block text-sm font-medium text-slate-700";
+
+const errorClass =
+  "mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700";
+
+function RoleOptions() {
+  return (
+    <>
+      <option value="member">Member</option>
+      <option value="admin">Administrator</option>
+    </>
+  );
+}
+
+export default function WorkspaceMembers({
   workspaceId,
   currentRole,
 }: WorkspaceMembersProps) {
@@ -27,7 +47,7 @@ function WorkspaceMembers({
 
   const [members, setMembers] = useState<WorkspaceMember[]>([]);
   const [email, setEmail] = useState("");
-  const [role, setRole] = useState<"admin" | "member">("member");
+  const [role, setRole] = useState<MemberRole>("member");
 
   const [isLoading, setIsLoading] = useState(true);
   const [isBusy, setIsBusy] = useState(false);
@@ -45,19 +65,19 @@ function WorkspaceMembers({
 
     getWorkspaceMembers(workspaceId, token)
       .then((data) => {
-        if (!cancelled) {
-          setMembers(data);
-        }
+        if (!cancelled) setMembers(data);
       })
       .catch((err) => {
         if (!cancelled) {
-          setError(err.message);
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Unable to load workspace members.",
+          );
         }
       })
       .finally(() => {
-        if (!cancelled) {
-          setIsLoading(false);
-        }
+        if (!cancelled) setIsLoading(false);
       });
 
     return () => {
@@ -65,133 +85,112 @@ function WorkspaceMembers({
     };
   }, [workspaceId, token]);
 
-  async function handleAddMember(
-    event: FormEvent<HTMLFormElement>
+  async function runAction(
+    action: () => Promise<void>,
+    successMessage: string,
+    errorMessage: string,
   ) {
+    setActionError("");
+    setSuccess("");
+    setIsBusy(true);
+
+    try {
+      await action();
+      setSuccess(successMessage);
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : errorMessage,
+      );
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  async function handleAddMember(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
     if (!token || !canManage || isBusy) return;
 
-    setActionError("");
-    setSuccess("");
-    setIsBusy(true);
+    await runAction(
+      async () => {
+        const member = await addWorkspaceMember(
+          workspaceId,
+          {
+            email: email.trim(),
+            role: isOwner ? role : "member",
+          },
+          token,
+        );
 
-    try {
-      const newMember = await addWorkspaceMember(
-        workspaceId,
-        {
-          email: email.trim(),
-          role: isOwner ? role : "member",
-        },
-        token
-      );
-
-      setMembers((previous) => [...previous, newMember]);
-      setEmail("");
-      setRole("member");
-      setSuccess("Member added successfully.");
-    } catch (err) {
-      setActionError(
-        err instanceof Error
-          ? err.message
-          : "Unable to add member."
-      );
-    } finally {
-      setIsBusy(false);
-    }
+        setMembers((previous) => [...previous, member]);
+        setEmail("");
+        setRole("member");
+      },
+      "Member added successfully.",
+      "Unable to add member.",
+    );
   }
 
   async function handleRoleChange(
     member: WorkspaceMember,
-    newRole: "admin" | "member"
+    newRole: MemberRole,
   ) {
     if (
-      !token ||
-      !isOwner ||
-      member.role === "owner" ||
-      isBusy ||
-      member.role === newRole
-    ) {
-      return;
-    }
+      !token || !isOwner || isBusy ||
+      member.role === "owner" || member.role === newRole
+    ) return;
 
-    setActionError("");
-    setSuccess("");
-    setIsBusy(true);
+    await runAction(
+      async () => {
+        const updatedMember = await updateWorkspaceMember(
+          workspaceId,
+          member.user_id,
+          { role: newRole },
+          token,
+        );
 
-    try {
-      const updatedMember = await updateWorkspaceMember(
-        workspaceId,
-        member.user_id,
-        { role: newRole },
-        token
-      );
-
-      setMembers((previous) =>
-        previous.map((item) =>
-          item.user_id === updatedMember.user_id
-            ? updatedMember
-            : item
-        )
-      );
-
-      setSuccess("Member role updated successfully.");
-    } catch (err) {
-      setActionError(
-        err instanceof Error
-          ? err.message
-          : "Unable to update member role."
-      );
-    } finally {
-      setIsBusy(false);
-    }
+        setMembers((previous) =>
+          previous.map((item) =>
+            item.user_id === updatedMember.user_id
+              ? updatedMember
+              : item,
+          ),
+        );
+      },
+      "Member role updated successfully.",
+      "Unable to update member role.",
+    );
   }
 
   function canRemoveMember(member: WorkspaceMember) {
-    if (member.role === "owner") return false;
-
-    return isOwner ||
-      (currentRole === "admin" && member.role === "member");
+    return member.role !== "owner" && (
+      isOwner ||
+      (currentRole === "admin" && member.role === "member")
+    );
   }
 
   async function handleRemoveMember(member: WorkspaceMember) {
-    if (!token || !canRemoveMember(member) || isBusy) {
+    if (!token || !canRemoveMember(member) || isBusy) return;
+
+    if (!window.confirm(`Remove ${member.full_name} from this workspace?`)) {
       return;
     }
 
-    const confirmed = window.confirm(
-      `Remove ${member.full_name} from this workspace?`
+    await runAction(
+      async () => {
+        await removeWorkspaceMember(
+          workspaceId,
+          member.user_id,
+          token,
+        );
+
+        setMembers((previous) =>
+          previous.filter((item) => item.user_id !== member.user_id),
+        );
+      },
+      "Member removed successfully.",
+      "Unable to remove member.",
     );
-
-    if (!confirmed) return;
-
-    setActionError("");
-    setSuccess("");
-    setIsBusy(true);
-
-    try {
-      await removeWorkspaceMember(
-        workspaceId,
-        member.user_id,
-        token
-      );
-
-      setMembers((previous) =>
-        previous.filter(
-          (item) => item.user_id !== member.user_id
-        )
-      );
-
-      setSuccess("Member removed successfully.");
-    } catch (err) {
-      setActionError(
-        err instanceof Error
-          ? err.message
-          : "Unable to remove member."
-      );
-    } finally {
-      setIsBusy(false);
-    }
   }
 
   return (
@@ -200,7 +199,6 @@ function WorkspaceMembers({
         <h2 className="text-xl font-semibold text-slate-900">
           Members
         </h2>
-
         <span className="rounded-full bg-slate-100 px-3 py-1 text-sm text-slate-600">
           {members.length}
         </span>
@@ -211,25 +209,14 @@ function WorkspaceMembers({
       </p>
 
       {isLoading && (
-        <p className="mt-4 text-slate-600">
-          Loading members...
-        </p>
+        <p className="mt-4 text-slate-600">Loading members...</p>
       )}
 
-      {error && (
-        <p className="mt-4 rounded-lg bg-red-50 p-3 text-red-700">
-          {error}
-        </p>
-      )}
-
-      {actionError && (
-        <p className="mt-4 rounded-lg bg-red-50 p-3 text-red-700">
-          {actionError}
-        </p>
-      )}
+      {error && <p className={errorClass}>{error}</p>}
+      {actionError && <p className={errorClass}>{actionError}</p>}
 
       {success && (
-        <p className="mt-4 rounded-lg bg-green-50 p-3 text-green-700">
+        <p className="mt-4 rounded-lg bg-green-50 p-3 text-sm text-green-700">
           {success}
         </p>
       )}
@@ -239,14 +226,9 @@ function WorkspaceMembers({
           onSubmit={handleAddMember}
           className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-4"
         >
-          <h3 className="font-semibold text-slate-900">
-            Add a member
-          </h3>
+          <h3 className="font-semibold text-slate-900">Add a member</h3>
 
-          <label
-            htmlFor="memberEmail"
-            className="mt-3 block text-sm font-medium text-slate-700"
-          >
+          <label htmlFor="memberEmail" className={labelClass}>
             Email address
           </label>
 
@@ -259,15 +241,12 @@ function WorkspaceMembers({
             maxLength={255}
             disabled={isBusy}
             placeholder="Enter registered user email"
-            className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+            className={inputClass}
           />
 
           {isOwner && (
             <>
-              <label
-                htmlFor="memberRole"
-                className="mt-3 block text-sm font-medium text-slate-700"
-              >
+              <label htmlFor="memberRole" className={labelClass}>
                 Role
               </label>
 
@@ -275,13 +254,12 @@ function WorkspaceMembers({
                 id="memberRole"
                 value={role}
                 onChange={(event) =>
-                  setRole(event.target.value as "admin" | "member")
+                  setRole(event.target.value as MemberRole)
                 }
                 disabled={isBusy}
-                className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+                className={inputClass}
               >
-                <option value="member">Member</option>
-                <option value="admin">Administrator</option>
+                <RoleOptions />
               </select>
             </>
           )}
@@ -312,11 +290,9 @@ function WorkspaceMembers({
                   <p className="break-words font-semibold text-slate-900">
                     {member.full_name}
                   </p>
-
                   <p className="break-all text-sm text-slate-500">
                     {member.email}
                   </p>
-
                   <span className="mt-2 inline-block rounded-full bg-slate-100 px-3 py-1 text-xs font-medium capitalize text-slate-700">
                     {member.role}
                   </span>
@@ -329,16 +305,12 @@ function WorkspaceMembers({
                     aria-label={`Role for ${member.full_name}`}
                     value={member.role}
                     onChange={(event) =>
-                      handleRoleChange(
-                        member,
-                        event.target.value as "admin" | "member"
-                      )
+                      handleRoleChange(member, event.target.value as MemberRole)
                     }
                     disabled={isBusy}
                     className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   >
-                    <option value="member">Member</option>
-                    <option value="admin">Administrator</option>
+                    <RoleOptions />
                   </select>
                 )}
 
@@ -359,5 +331,3 @@ function WorkspaceMembers({
     </section>
   );
 }
-
-export default WorkspaceMembers;
