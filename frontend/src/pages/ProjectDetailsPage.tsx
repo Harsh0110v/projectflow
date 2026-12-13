@@ -5,6 +5,7 @@ import Navbar from "../components/Navbar";
 import ProjectMembers from "../components/ProjectMembers";
 import KanbanBoard from "../components/KanbanBoard";
 import AIProjectPlanner from "../components/AIProjectPlanner";
+import AIHealthAdvisor from "../components/AIHealthAdvisor";
 import { useAuth } from "../context/useAuth";
 import { getProject, updateProject, deleteProject } from "../services/projectService";
 import type { Project } from "../types/project";
@@ -282,6 +283,14 @@ export default function ProjectDetailsPage() {
                 projectDescription={project.description}
                 currentRole={project.role}
                 onApproved={() => setKanbanRefresh((previous) => previous + 1)}
+              />
+            </div>
+
+            <div className="mt-6">
+              <AIHealthAdvisor
+                key={`ai-health-${project.id}`}
+                workspaceId={workspaceNumber}
+                projectId={projectNumber}
               />
             </div>
 
