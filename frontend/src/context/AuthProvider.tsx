@@ -5,10 +5,6 @@ import { AuthContext } from "./AuthContext";
 import { loginUser, getCurrentUser } from "../services/authService";
 import type { LoginData, User } from "../types/auth";
 
-interface AuthProviderProps {
-  children: ReactNode;
-}
-
 function getTokenExpiration(token: string): number {
   const payload = token.split(".")[1];
 
@@ -16,37 +12,26 @@ function getTokenExpiration(token: string): number {
     throw new Error("Invalid authentication token.");
   }
 
-  const base64 = payload
-    .replace(/-/g, "+")
-    .replace(/_/g, "/");
+  const decoded = JSON.parse(
+    atob(payload.replace(/-/g, "+").replace(/_/g, "/"))
+  );
 
-  const decodedPayload = JSON.parse(atob(base64));
-
-  if (
-    typeof decodedPayload.exp !== "number" ||
-    !Number.isFinite(decodedPayload.exp)
-  ) {
+  if (typeof decoded.exp !== "number" || !Number.isFinite(decoded.exp)) {
     throw new Error("Invalid token expiration.");
   }
 
-  return decodedPayload.exp * 1000;
+  return decoded.exp * 1000;
 }
 
-function AuthProvider({ children }: AuthProviderProps) {
+export default function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [expiresAt, setExpiresAt] = useState<number | null>(null);
 
   async function login(loginData: LoginData): Promise<void> {
     const response = await loginUser(loginData);
-
-    const expiration = getTokenExpiration(
-      response.access_token
-    );
-
-    const currentUser = await getCurrentUser(
-      response.access_token
-    );
+    const expiration = getTokenExpiration(response.access_token);
+    const currentUser = await getCurrentUser(response.access_token);
 
     if (expiration <= Date.now()) {
       throw new Error("Authentication token has expired.");
@@ -64,44 +49,28 @@ function AuthProvider({ children }: AuthProviderProps) {
   }
 
   useEffect(() => {
-    if (expiresAt === null) {
-      return;
-    }
+    window.addEventListener("auth:expired", logout);
+    return () => window.removeEventListener("auth:expired", logout);
+  }, []);
 
-    const remainingTime = Math.max(
-      expiresAt - Date.now(),
-      0
+  useEffect(() => {
+    if (expiresAt === null) return;
+
+    const timeout = window.setTimeout(
+      logout, Math.max(expiresAt - Date.now(), 0)
     );
 
-    const timeout = window.setTimeout(() => {
-      setToken(null);
-      setUser(null);
-      setExpiresAt(null);
-    }, remainingTime);
-
-    return () => {
-      window.clearTimeout(timeout);
-    };
+    return () => window.clearTimeout(timeout);
   }, [expiresAt]);
 
   const isAuthenticated =
-    user !== null &&
-    token !== null &&
-    expiresAt !== null;
+    user !== null && token !== null && expiresAt !== null;
 
   return (
-    <AuthContext.Provider
-      value={{
-        user,
-        token,
-        isAuthenticated,
-        login,
-        logout
-      }}
-    >
+    <AuthContext.Provider value={{
+      user, token, isAuthenticated, login, logout,
+    }}>
       {children}
     </AuthContext.Provider>
   );
 }
-
-export default AuthProvider;
