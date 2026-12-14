@@ -6,7 +6,7 @@ export async function apiRequest<T>(
 ): Promise<T> {
   const headers = new Headers(options.headers);
 
-  if (options.body) {
+  if (options.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
 
@@ -20,10 +20,10 @@ export async function apiRequest<T>(
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === "TimeoutError") {
-      throw new Error("Request timed out. Please try again.");
+      throw new Error("Request timed out. Please try again.", { cause: error });
     }
 
-    throw new Error("Unable to connect to the server. Please try again.");
+    throw new Error("Unable to connect to the server.", { cause: error });
   }
 
   const data = await response.json().catch(() => null);
@@ -38,14 +38,14 @@ export async function apiRequest<T>(
     }
 
     if (response.status === 422) {
-      throw new Error("Please check the information you entered.");
+      throw new Error("Please check the submitted information.");
     }
 
-    throw new Error(`Request failed with status ${response.status}.`);
+    throw new Error(`Request failed (${response.status}).`);
   }
 
   if (data === null) {
-    throw new Error("Invalid response from the server.");
+    throw new Error("Invalid server response.");
   }
 
   return data as T;
