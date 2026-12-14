@@ -1,45 +1,48 @@
 # ProjectFlow
 
-An AI-powered project and task management platform for small teams.
+An AI-powered project and task management application for small teams.
 
-## About the Project
+## About
 
 ProjectFlow helps teams organise projects, assign tasks, manage
-deadlines and monitor project progress.
+deadlines and track progress in one place.
 
-The application will integrate AI to help users create project
-plans, identify potential risks and decide what to do next.
+AI helps users break down project requirements into tasks and
+provides recommendations based on project health.
 
-## Planned Features
+## Features
 
-- User registration and authentication
-- Role-based access control
-- Workspace and project management
-- Team member management
+- User registration and login
+- Workspaces and projects
+- Role-based permissions
 - Kanban boards with custom columns
-- Automatic task priority sorting
-- Drag and drop task movement
-- Task assignment and deadlines
-- Dashboard and personal tasks
-- Calendar view
-- Recent project activity
-- AI Project Planner
-pip show fastapi uvicorn
+- Drag and drop tasks
+- Task priorities, assignments and deadlines
+- Dashboard and calendar
+- AI project planning
+- AI project health analysis
+
 ## Technology Stack
 
 - Frontend: React, TypeScript, Tailwind CSS
 - Backend: Python, FastAPI
-- Database: MySQL
-- ORM: SQLAlchemy
-- Authentication: JWT and Argon2
-- AI: Large Language Model API
-- Version Control: Git and GitHub
+- Database: MySQL, SQLAlchemy
+- Authentication: JWT, Argon2
+- AI: Google Gemini
+- Testing: Pytest, Vitest
 
-## Development Status
+## Project Structure
 
-Currently under development as part of a Bachelor's degree
-in Software Engineering.
+- backend/ - API, database models and tests
+- frontend/ - User interface
+- docs/ - Project documentation
 
-The project is being developed incrementally, with each
-development stage implemented and tested before moving
-to the next stage.
+## Documentation
+
+- [Installation](docs/installation.md)
+- [Architecture](docs/architecture.md)
+- [AI Evaluation](docs/evaluation/ai-evaluation.md)
+
+## About the Development
+
+Developed as part of a Bachelor's degree in Software Engineering.
