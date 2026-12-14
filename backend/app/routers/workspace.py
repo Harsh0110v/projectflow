@@ -6,30 +6,22 @@ from app.database import get_db
 from app.models.user import User
 from app.models.workspace import Workspace
 from app.models.workspace_member import WorkspaceMember, WorkspaceRole
-
 from app.core.dependencies import get_current_user
 from app.core.transactions import database_transaction
-
 from app.core.workspace_permissions import (
     get_workspace_membership,
     require_workspace_admin,
     require_workspace_owner,
 )
-
 from app.schemas.workspace import (
     WorkspaceCreate,
     WorkspaceUpdate,
     WorkspaceResponse,
     WorkspaceListResponse,
 )
-
 from app.services.workspace_activity_service import record_workspace_activity
 
-
-router = APIRouter(
-    prefix="/workspaces",
-    tags=["Workspaces"],
-)
+router = APIRouter(prefix="/workspaces", tags=["Workspaces"])
 
 
 def get_workspace(db: Session, workspace_id: int) -> Workspace:
@@ -39,6 +31,13 @@ def get_workspace(db: Session, workspace_id: int) -> Workspace:
         raise HTTPException(404, "Workspace not found")
 
     return workspace
+
+
+def workspace_with_role(workspace, membership):
+    return WorkspaceListResponse(
+        **WorkspaceResponse.model_validate(workspace).model_dump(),
+        role=membership.role,
+    )
 
 
 @router.post(
@@ -88,35 +87,25 @@ def list_workspaces(
 ):
     statement = (
         select(Workspace, WorkspaceMember)
-        .join(
-            WorkspaceMember,
-            WorkspaceMember.workspace_id == Workspace.id,
-        )
+        .join(WorkspaceMember, WorkspaceMember.workspace_id == Workspace.id)
         .where(WorkspaceMember.user_id == current_user.id)
         .order_by(Workspace.created_at.desc(), Workspace.id.desc())
     )
 
     return [
-        WorkspaceListResponse(
-            id=workspace.id,
-            name=workspace.name,
-            description=workspace.description,
-            owner_id=workspace.owner_id,
-            created_at=workspace.created_at,
-            updated_at=workspace.updated_at,
-            role=membership.role,
-        )
+        workspace_with_role(workspace, membership)
         for workspace, membership in db.execute(statement).all()
     ]
 
 
-@router.get("/{workspace_id}", response_model=WorkspaceResponse)
+@router.get("/{workspace_id}", response_model=WorkspaceListResponse)
 def read_workspace(
     workspace_id: int,
     membership: WorkspaceMember = Depends(get_workspace_membership),
     db: Session = Depends(get_db),
 ):
-    return get_workspace(db, workspace_id)
+    workspace = get_workspace(db, workspace_id)
+    return workspace_with_role(workspace, membership)
 
 
 @router.patch("/{workspace_id}", response_model=WorkspaceResponse)
@@ -149,9 +138,7 @@ def update_workspace(
                 workspace=workspace,
                 actor_id=membership.user_id,
                 action="workspace_updated",
-                description=(
-                    f'Updated workspace "{workspace.name}": {field_names}.'
-                ),
+                description=f'Updated workspace "{workspace.name}": {field_names}.',
             )
 
     db.refresh(workspace)
@@ -169,9 +156,7 @@ def delete_workspace(
     workspace = get_workspace(db, workspace_id)
 
     if workspace.owner_id != membership.user_id:
-        raise HTTPException(
-            403, "Only the workspace owner can delete it"
-        )
+        raise HTTPException(403, "Only the workspace owner can delete it")
 
     with database_transaction(db, "Unable to delete workspace"):
         db.delete(workspace)
