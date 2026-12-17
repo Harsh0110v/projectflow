@@ -108,9 +108,3 @@ AI connection test from the backend directory:
 .\.venv\Scripts\python.exe check_ai_connection.py
 ```
 
-## Notes
-
-- Never commit actual .env files.
-- AI features require a valid Gemini API key.
-- AI usage depends on provider availability and quota limits.
-- The application is designed for local development.
